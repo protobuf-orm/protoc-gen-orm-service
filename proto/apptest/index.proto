@@ -1,0 +1,41 @@
+edition = "2023";
+
+package apptest;
+
+import "orm.proto";
+
+option go_package = "github.com/protobuf-orm/protoc-gen-orm-service/internal/apptest";
+
+// Lot has two unique indexes that begin with the same field. The second is
+// hidden: it is written to the schema but is not a way to name a row, so it
+// has no member in LotRef and does not meet the first. The third is disabled,
+// and is not there at all.
+message Lot {
+  string id = 1 [(orm.field) = {key: true}];
+  string product = 2 [(orm.field) = {}];
+  int32 ordinal = 3 [(orm.field) = {}];
+  string serial = 4 [(orm.field) = {}];
+
+  option (orm.message) = {
+    rpc: {get: {}}
+    indexes: [
+      {
+        name: "ordinal"
+        unique: true
+        refs: [{name: "product", number: 2}, {name: "ordinal", number: 3}]
+      },
+      {
+        name: "serial"
+        unique: true
+        hidden: true
+        refs: [{name: "product", number: 2}, {name: "serial", number: 4}]
+      },
+      {
+        name: "product"
+        unique: true
+        disabled: true
+        refs: [{name: "product", number: 2}]
+      }
+    ]
+  };
+}

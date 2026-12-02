@@ -32,6 +32,7 @@ var fixtures = []string{
 	"apptest/edge.proto",
 	"apptest/field.proto",
 	"apptest/identifier.proto",
+	"apptest/index.proto",
 	"apptest/tenant.proto",
 	"apptest/tree.proto",
 	"apptest/user.proto",
@@ -253,4 +254,29 @@ func TestDeclaredFieldTypesSurviveGeneration(t *testing.T) {
 	}
 	require.Equal(t, 8, strings.Count(src, "TYPE_UUID"), "UUIDs in Add, Patch, scalar Ref and composite Ref")
 	require.Equal(t, 2, strings.Count(src, "TYPE_BYTES"), "ordinary bytes in Add and Patch")
+}
+
+// A hidden index is written to the schema but is not a way to name a row: it
+// has no member in the reference and no message of its own, and so it does
+// not meet the index that begins with the same field. A disabled index is not
+// there at all.
+func TestRefLeavesOutHiddenIndex(t *testing.T) {
+	x := require.New(t)
+
+	files := generate(t)
+	src, ok := files["apptest/index_svc.g.proto"]
+	x.True(ok, "generated: %v", slices.Sorted(maps.Keys(files)))
+
+	x.Contains(src, strings.Join([]string{
+		"message LotRef {",
+		"\toneof key {",
+		"\t\tstring id = 1;",
+		"\t\tLotRefByOrdinal ordinal = 2;",
+		"\t}",
+		"}",
+	}, "\n"))
+	x.Contains(src, "message LotRefByOrdinal {")
+	x.NotContains(src, "LotRefBySerial")
+	x.NotContains(src, "LotRefByProduct")
+	x.Equal(1, strings.Count(src, "message LotRefBy"), "one RefBy message, for the one index there")
 }

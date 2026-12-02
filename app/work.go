@@ -27,6 +27,11 @@ type work struct {
 
 	// path to source proto file -> file structure
 	files map[string]*ast.File
+
+	// What could not be written where a message is defined, which has nowhere
+	// else to say it; [App.Run] answers them as its error, so that nothing is
+	// written. See [fileWork.xMsgRef].
+	errs []error
 }
 
 func newWork() *work {
