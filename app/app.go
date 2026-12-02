@@ -99,6 +99,7 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 		p := ast.NewPrinter(gf, pf.Package)
 		pf.PrintTo(p)
 	}
+	errs = append(errs, w.errs...)
 	if len(errs) > 0 {
 		return fmt.Errorf("generate services: %w", errors.Join(errs...))
 	}

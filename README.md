@@ -59,8 +59,13 @@ the Add. An `rpc: {}` that names no verb is a service with none.
 
 Highlights of the mapping:
 
-- **`UserRef`** is a `oneof` over the primary key and every **unique index**
-  (each unique index also gets its own `UserRefBy<Index>` message).
+- **`UserRef`** is a `oneof key` over the primary key, every unique field and
+  every **unique index** that is not `hidden` (each such index also gets its
+  own `UserRefBy<Index>` message). A member takes its field's number, or the
+  index's: see protobuf-orm's indexes for why two of one number are refused.
+  A unique field or the key named `key`, the oneof's own name, is refused, as
+  is an index named `key` or as another member; so is a unique edge, which is
+  not written as a way to name a row.
 - **`UserAddRequest`** contains only the props you can supply at creation time
   (the key and `version` fields are excluded).
 - **`UserSelect`** is a field mask used by `Get`.
