@@ -78,6 +78,15 @@ Highlights of the mapping:
 - **`UserAddManyRequest`** is there when the entity asks for AddMany. See
   [AddMany](#addmany).
 
+A message that holds the entity's props beside members of its own has them
+whatever the schema is: `ref` and every `<field>_null` and `<field>_force` in
+`UserPatchRequest`, and `all` (in the key's place) in `UserSelect`. A prop
+named as one of them where it would be written beside it is refused, by name,
+whatever verbs the entity asks for today; it is not renamed, since the contract
+is every client's wire. The key, which is in neither, may be named `ref` or
+`all`. The set is read off the contract written for a probe entity
+(`app.ContractMembers`), not kept by hand.
+
 ## Field types in requests
 
 A declared `(orm.field).type` follows a field into `AddRequest`, `PatchRequest`,
@@ -202,6 +211,7 @@ app/
   app.go           per-file driver: one ast.File per source, one service per entity
   work.go          builds the AST (messages, refs, selects, requests) from the graph
   features.go      the schema file's features a contract takes
+  members.go       the members a contract's messages have, and the props refused for them
   type.go          proto type-string mapping for a field (incl. map<>)
   x-*.go            one file per RPC (add/get/patch/apply/erase/ref/select)
 internal/ast/      a small proto-syntax AST + printer used to emit the .proto text

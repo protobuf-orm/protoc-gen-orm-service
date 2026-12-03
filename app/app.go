@@ -83,6 +83,10 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 			}
 
 			pf = w.newFile(f, entity)
+			if err := refuseMembers(g, entity); err != nil {
+				handle_err(err)
+				continue
+			}
 			if err := w.run(ctx, pf, entity); err != nil {
 				handle_err(err)
 				continue

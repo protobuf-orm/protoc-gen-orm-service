@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/protobuf-orm/protobuf-orm/ormpb"
+	"github.com/protobuf-orm/protoc-gen-orm-service/app"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/gofeaturespb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
@@ -104,6 +106,7 @@ func run(t *testing.T, files ...*descriptorpb.FileDescriptorProto) *pluginpb.Cod
 	}
 	collect(ormpb.File_orm_proto)
 	collect(gofeaturespb.File_google_protobuf_go_features_proto)
+	collect(timestamppb.File_google_protobuf_timestamp_proto)
 
 	paths := []string{}
 	for _, f := range files {
@@ -311,4 +314,106 @@ func TestFileFeaturesRefused(t *testing.T) {
 		err := refuses(t, withFeatures(lot(), fs))
 		require.Contains(t, err, "t/lot.proto: a feature under option features is one this plugin cannot read, so the contract cannot say it")
 	})
+}
+
+// The members a message of the contract has of its own, beside the entity's
+// props, as they stand: read off the contract written for a probe entity.
+func TestContractMembers(t *testing.T) {
+	require.Equal(t, []app.Members{
+		{Message: "AddRequest"},
+		{Message: "Select", Names: []string{"all"}},
+		{Message: "PatchRequest", Names: []string{"ref"}, Forms: []string{"_null", "_force"}},
+	}, app.ContractMembers())
+}
+
+func nullable(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	return field(name, number, descriptorpb.FieldDescriptorProto_TYPE_STRING, ormpb.FieldOptions_builder{Nullable: proto.Bool(true)}.Build())
+}
+
+// implicit is a field of implicit presence, which is not nullable.
+func implicit(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	f := plain(name, number)
+	f.Options.Features = &descriptorpb.FeatureSet{FieldPresence: descriptorpb.FeatureSet_IMPLICIT.Enum()}
+	return f
+}
+
+func immutable(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	return field(name, number, descriptorpb.FieldDescriptorProto_TYPE_STRING, ormpb.FieldOptions_builder{Immutable: proto.Bool(true)}.Build())
+}
+
+func version(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	f := field(name, number, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, ormpb.FieldOptions_builder{Version: &ormpb.VersionOptions{}}.Build())
+	f.TypeName = proto.String(".google.protobuf.Timestamp")
+	return f
+}
+
+// withTime is the file `f` importing the timestamp a version field is.
+func withTime(f *descriptorpb.FileDescriptorProto) *descriptorpb.FileDescriptorProto {
+	f.Dependency = append(f.Dependency, "google/protobuf/timestamp.proto")
+	return f
+}
+
+// A prop named as a member a message of the contract has already is refused,
+// by name, whatever verbs the entity asks for: the entities here ask for none.
+func TestMemberNamesRefused(t *testing.T) {
+	t.Run("ref, in the PatchRequest", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto", entity("Lot", false,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), plain("ref", 2)},
+		)))
+		require.Contains(t, err, "t.Lot.ref: the generated LotPatchRequest has a member named ref already; name the field otherwise")
+	})
+
+	t.Run("all, in the Select", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto", entity("Lot", false,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), plain("all", 2)},
+		)))
+		require.Contains(t, err, "t.Lot.all: the generated LotSelect has a member named all already; name the field otherwise")
+	})
+
+	t.Run("a nullable prop's companion", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto", entity("Lot", false,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), nullable("note", 2), plain("note_null", 3)},
+		)))
+		require.Contains(t, err, "t.Lot.note_null: the generated LotPatchRequest has a member named note_null already; name the field otherwise")
+	})
+
+	t.Run("the version's companion", func(t *testing.T) {
+		err := refuses(t, withTime(file("t/lot.proto", entity("Lot", false,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), version("date_updated", 2), plain("date_updated_force", 3)},
+		))))
+		require.Contains(t, err, "t.Lot.date_updated_force: the generated LotPatchRequest has a member named date_updated_force already; name the field otherwise")
+	})
+
+	t.Run("every clash at once", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto",
+			entity("Lot", true, []*descriptorpb.FieldDescriptorProto{key("id", 1), plain("ref", 2), plain("all", 3)}),
+			entity("Box", false, []*descriptorpb.FieldDescriptorProto{key("id", 1), plain("all", 2)}),
+		))
+		require.Contains(t, err, "t.Lot.ref: the generated LotPatchRequest has a member named ref already")
+		require.Contains(t, err, "t.Lot.all: the generated LotSelect has a member named all already")
+		require.Contains(t, err, "t.Box.all: the generated BoxSelect has a member named all already")
+	})
+}
+
+// A prop of a member's name that is not written beside the member meets
+// nothing, and is written as it was.
+func TestMemberNamesNotMet(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields []*descriptorpb.FieldDescriptorProto
+	}{
+		// The key is never in a PatchRequest, and is the Select's `all`.
+		{"the key named ref", []*descriptorpb.FieldDescriptorProto{key("ref", 1)}},
+		{"the key named all", []*descriptorpb.FieldDescriptorProto{key("all", 1)}},
+		// An immutable field is not in the PatchRequest.
+		{"an immutable field named ref", []*descriptorpb.FieldDescriptorProto{key("id", 1), immutable("ref", 2)}},
+		// A field that is not nullable has no `_null` for another to meet.
+		{"a companion's name beside a field that has none", []*descriptorpb.FieldDescriptorProto{key("id", 1), implicit("note", 2), plain("note_null", 3)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, file("t/lot.proto", entity("Lot", true, tc.fields)))
+			require.Empty(t, res.GetError())
+			require.Len(t, res.GetFile(), 1)
+		})
+	}
 }
