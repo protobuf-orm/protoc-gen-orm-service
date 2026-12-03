@@ -1,0 +1,22 @@
+edition = "2023";
+
+package apptest;
+
+option go_package = "github.com/protobuf-orm/protoc-gen-orm-service/internal/apptest";
+
+// The types course.proto's entity names, declared here so that its contract
+// has to import this file for them: the file that declares a type, not the
+// one whose field names it, is the one a contract imports.
+enum Grade {
+  GRADE_UNSPECIFIED = 0;
+
+  GRADE_FIRST = 1;
+  GRADE_SECOND = 2;
+}
+
+enum Track {
+  TRACK_UNSPECIFIED = 0;
+
+  TRACK_DAY = 1;
+  TRACK_NIGHT = 2;
+}

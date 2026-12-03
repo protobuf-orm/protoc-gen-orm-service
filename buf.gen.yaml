@@ -2,6 +2,7 @@ version: v2
 inputs:
   - directory: proto
     exclude_paths:
+      - proto/apptest/course_svc.g.proto
       - proto/apptest/edge_svc.g.proto
       - proto/apptest/field_svc.g.proto
       - proto/apptest/identifier_svc.g.proto
