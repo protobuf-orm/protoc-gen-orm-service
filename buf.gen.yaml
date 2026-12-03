@@ -6,6 +6,7 @@ inputs:
       - proto/apptest/field_svc.g.proto
       - proto/apptest/identifier_svc.g.proto
       - proto/apptest/index_svc.g.proto
+      - proto/apptest/json_svc.g.proto
       - proto/apptest/tenant_svc.g.proto
       - proto/apptest/tree_svc.g.proto
       - proto/apptest/user_svc.g.proto

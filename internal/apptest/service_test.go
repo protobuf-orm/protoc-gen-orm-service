@@ -33,6 +33,7 @@ var fixtures = []string{
 	"apptest/field.proto",
 	"apptest/identifier.proto",
 	"apptest/index.proto",
+	"apptest/json.proto",
 	"apptest/tenant.proto",
 	"apptest/tree.proto",
 	"apptest/user.proto",
@@ -279,4 +280,32 @@ func TestRefLeavesOutHiddenIndex(t *testing.T) {
 	x.NotContains(src, "LotRefBySerial")
 	x.NotContains(src, "LotRefByProduct")
 	x.Equal(1, strings.Count(src, "message LotRefBy"), "one RefBy message, for the one index there")
+}
+
+// A schema file whose JSON names are best effort has two fields `x` and `x_`
+// of one JSON name, and so does its contract, which takes the file's features
+// but presence: the reference by the index over both, and the requests,
+// compile as the schema does (`buf generate` compiles the committed contract).
+func TestContractTakesFileFeatures(t *testing.T) {
+	x := require.New(t)
+
+	files := generate(t)
+	src, ok := files["apptest/json_svc.g.proto"]
+	x.True(ok, "generated: %v", slices.Sorted(maps.Keys(files)))
+
+	x.Contains(src, strings.Join([]string{
+		"option features.json_format = LEGACY_BEST_EFFORT;",
+		`option go_package = "github.com/protobuf-orm/protoc-gen-orm-service/internal/apptest";`,
+	}, "\n"))
+	x.Contains(src, strings.Join([]string{
+		"message PointRefByXs {",
+		"\tstring x = 2;",
+		"\tstring x_ = 3;",
+		"}",
+	}, "\n"))
+
+	// The schema files that say presence alone say no feature in theirs.
+	for _, path := range []string{"apptest/user_svc.g.proto", "apptest/tenant_svc.g.proto"} {
+		x.NotContains(files[path], "option features.", path)
+	}
 }

@@ -78,6 +78,15 @@ Highlights of the mapping:
 - **`UserAddManyRequest`** is there when the entity asks for AddMany. See
   [AddMany](#addmany).
 
+A message that holds the entity's props beside members of its own has them
+whatever the schema is: `ref` and every `<field>_null` and `<field>_force` in
+`UserPatchRequest`, and `all` (in the key's place) in `UserSelect`. A prop
+named as one of them where it would be written beside it is refused, by name,
+whatever verbs the entity asks for today; it is not renamed, since the contract
+is every client's wire. The key, which is in neither, may be named `ref` or
+`all`. The set is read off the contract written for a probe entity
+(`app.ContractMembers`), not kept by hand.
+
 ## Field types in requests
 
 A declared `(orm.field).type` follows a field into `AddRequest`, `PatchRequest`,
@@ -92,6 +101,21 @@ version behavior belong to the entity; copying those storage options into a
 request would give them a second meaning. The generated field's wire type,
 number and presence stay the same. Regenerate the contracts and client code
 after updating the plugin; no database migration is needed for this metadata.
+
+## Features of the schema file
+
+A contract is written in edition 2023 and says every file-level feature its
+schema file says, except `features.field_presence`: so a schema file with
+`option features.json_format = LEGACY_BEST_EFFORT;`, under which `x` and `x_`
+are two fields of one message, gets a contract in which they are too. Presence
+is not carried because a request has to tell a field left out from one set to
+its zero; where a request does mean implicit presence, it says so on the field.
+A feature of an extension, such as `features.(pb.go).api_level`, is carried
+with the import that declares it.
+
+What a contract cannot say is refused, naming the file and the feature: a
+feature edition 2023 does not have, and one this plugin cannot read (an
+extension it is not built with).
 
 ## AddMany
 
@@ -186,6 +210,8 @@ handler.go         parses files into a protobuf-orm graph.Graph, runs app
 app/
   app.go           per-file driver: one ast.File per source, one service per entity
   work.go          builds the AST (messages, refs, selects, requests) from the graph
+  features.go      the schema file's features a contract takes
+  members.go       the members a contract's messages have, and the props refused for them
   type.go          proto type-string mapping for a field (incl. map<>)
   x-*.go            one file per RPC (add/get/patch/apply/erase/ref/select)
 internal/ast/      a small proto-syntax AST + printer used to emit the .proto text

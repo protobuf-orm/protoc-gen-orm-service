@@ -1,15 +1,20 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/protobuf-orm/protobuf-orm/ormpb"
+	"github.com/protobuf-orm/protoc-gen-orm-service/app"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/gofeaturespb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
@@ -100,6 +105,8 @@ func run(t *testing.T, files ...*descriptorpb.FileDescriptorProto) *pluginpb.Cod
 		fds = append(fds, protodesc.ToFileDescriptorProto(fd))
 	}
 	collect(ormpb.File_orm_proto)
+	collect(gofeaturespb.File_google_protobuf_go_features_proto)
+	collect(timestamppb.File_google_protobuf_timestamp_proto)
 
 	paths := []string{}
 	for _, f := range files {
@@ -225,4 +232,188 @@ func TestRefNotAskedFor(t *testing.T) {
 	x.Empty(res.GetError())
 	x.Len(res.GetFile(), 1)
 	x.NotContains(res.GetFile()[0].GetContent(), "LotRef")
+}
+
+// withFeatures is the file `f` saying the features `fs` at its top.
+func withFeatures(f *descriptorpb.FileDescriptorProto, fs *descriptorpb.FeatureSet) *descriptorpb.FileDescriptorProto {
+	f.GetOptions().Features = fs
+	return f
+}
+
+// A contract says every file-level feature its schema file says, but
+// presence; a schema file that says none, or presence alone, gets the
+// contract it did.
+func TestContractTakesFileFeatures(t *testing.T) {
+	lot := func() *descriptorpb.FileDescriptorProto {
+		return file("t/lot.proto", entity("Lot", true, []*descriptorpb.FieldDescriptorProto{key("id", 1), plain("name", 2)}))
+	}
+	contract := func(t *testing.T, f *descriptorpb.FileDescriptorProto) string {
+		t.Helper()
+		res := run(t, f)
+		require.Empty(t, res.GetError())
+		require.Len(t, res.GetFile(), 1)
+		return res.GetFile()[0].GetContent()
+	}
+
+	plainContract := contract(t, lot())
+	require.NotContains(t, plainContract, "features")
+
+	t.Run("presence alone is not carried", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		fs.FieldPresence = descriptorpb.FeatureSet_IMPLICIT.Enum()
+		require.Equal(t, plainContract, contract(t, withFeatures(lot(), fs)))
+	})
+
+	t.Run("every other is, in the order of their numbers", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		fs.FieldPresence = descriptorpb.FeatureSet_IMPLICIT.Enum()
+		fs.JsonFormat = descriptorpb.FeatureSet_LEGACY_BEST_EFFORT.Enum()
+		fs.EnumType = descriptorpb.FeatureSet_CLOSED.Enum()
+		fs.Utf8Validation = descriptorpb.FeatureSet_NONE.Enum()
+		src := contract(t, withFeatures(lot(), fs))
+		require.Contains(t, src, strings.Join([]string{
+			"option features.enum_type = CLOSED;",
+			"option features.utf8_validation = NONE;",
+			"option features.json_format = LEGACY_BEST_EFFORT;",
+			`option go_package = "example.com/t";`,
+		}, "\n"))
+		require.NotContains(t, src, "option features.field_presence")
+	})
+
+	t.Run("a feature of an extension, with its import", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		proto.SetExtension(fs, gofeaturespb.E_Go, &gofeaturespb.GoFeatures{
+			ApiLevel: gofeaturespb.GoFeatures_API_OPAQUE.Enum(),
+		})
+		f := withFeatures(lot(), fs)
+		f.Dependency = append(f.Dependency, "google/protobuf/go_features.proto")
+		src := contract(t, f)
+		require.Contains(t, src, `import "google/protobuf/go_features.proto";`)
+		require.Contains(t, src, "option features.(pb.go).api_level = API_OPAQUE;\n")
+	})
+}
+
+// What a contract cannot say of its schema file's features is refused, naming
+// the file and the feature.
+func TestFileFeaturesRefused(t *testing.T) {
+	lot := func() *descriptorpb.FileDescriptorProto {
+		return file("t/lot.proto", entity("Lot", true, []*descriptorpb.FieldDescriptorProto{key("id", 1)}))
+	}
+
+	t.Run("one the contract's edition does not have", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		fs.EnforceNamingStyle = descriptorpb.FeatureSet_STYLE2024.Enum()
+		err := refuses(t, withFeatures(lot(), fs))
+		require.Contains(t, err, "t/lot.proto: option features.enforce_naming_style: the feature is introduced in EDITION_2024, and a contract is written in EDITION_2023: leave it out of the schema file")
+	})
+
+	t.Run("one the plugin cannot read", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		// An extension of number 9995 that nothing in this plugin declares.
+		fs.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 9995, protowire.VarintType), 1))
+		err := refuses(t, withFeatures(lot(), fs))
+		require.Contains(t, err, "t/lot.proto: a feature under option features is one this plugin cannot read, so the contract cannot say it")
+	})
+}
+
+// The members a message of the contract has of its own, beside the entity's
+// props, as they stand: read off the contract written for a probe entity.
+func TestContractMembers(t *testing.T) {
+	require.Equal(t, []app.Members{
+		{Message: "AddRequest"},
+		{Message: "Select", Names: []string{"all"}},
+		{Message: "PatchRequest", Names: []string{"ref"}, Forms: []string{"_null", "_force"}},
+	}, app.ContractMembers())
+}
+
+func nullable(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	return field(name, number, descriptorpb.FieldDescriptorProto_TYPE_STRING, ormpb.FieldOptions_builder{Nullable: proto.Bool(true)}.Build())
+}
+
+// implicit is a field of implicit presence, which is not nullable.
+func implicit(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	f := plain(name, number)
+	f.Options.Features = &descriptorpb.FeatureSet{FieldPresence: descriptorpb.FeatureSet_IMPLICIT.Enum()}
+	return f
+}
+
+func immutable(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	return field(name, number, descriptorpb.FieldDescriptorProto_TYPE_STRING, ormpb.FieldOptions_builder{Immutable: proto.Bool(true)}.Build())
+}
+
+func version(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	f := field(name, number, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, ormpb.FieldOptions_builder{Version: &ormpb.VersionOptions{}}.Build())
+	f.TypeName = proto.String(".google.protobuf.Timestamp")
+	return f
+}
+
+// withTime is the file `f` importing the timestamp a version field is.
+func withTime(f *descriptorpb.FileDescriptorProto) *descriptorpb.FileDescriptorProto {
+	f.Dependency = append(f.Dependency, "google/protobuf/timestamp.proto")
+	return f
+}
+
+// A prop named as a member a message of the contract has already is refused,
+// by name, whatever verbs the entity asks for: the entities here ask for none.
+func TestMemberNamesRefused(t *testing.T) {
+	t.Run("ref, in the PatchRequest", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto", entity("Lot", false,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), plain("ref", 2)},
+		)))
+		require.Contains(t, err, "t.Lot.ref: the generated LotPatchRequest has a member named ref already; name the field otherwise")
+	})
+
+	t.Run("all, in the Select", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto", entity("Lot", false,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), plain("all", 2)},
+		)))
+		require.Contains(t, err, "t.Lot.all: the generated LotSelect has a member named all already; name the field otherwise")
+	})
+
+	t.Run("a nullable prop's companion", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto", entity("Lot", false,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), nullable("note", 2), plain("note_null", 3)},
+		)))
+		require.Contains(t, err, "t.Lot.note_null: the generated LotPatchRequest has a member named note_null already; name the field otherwise")
+	})
+
+	t.Run("the version's companion", func(t *testing.T) {
+		err := refuses(t, withTime(file("t/lot.proto", entity("Lot", false,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), version("date_updated", 2), plain("date_updated_force", 3)},
+		))))
+		require.Contains(t, err, "t.Lot.date_updated_force: the generated LotPatchRequest has a member named date_updated_force already; name the field otherwise")
+	})
+
+	t.Run("every clash at once", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto",
+			entity("Lot", true, []*descriptorpb.FieldDescriptorProto{key("id", 1), plain("ref", 2), plain("all", 3)}),
+			entity("Box", false, []*descriptorpb.FieldDescriptorProto{key("id", 1), plain("all", 2)}),
+		))
+		require.Contains(t, err, "t.Lot.ref: the generated LotPatchRequest has a member named ref already")
+		require.Contains(t, err, "t.Lot.all: the generated LotSelect has a member named all already")
+		require.Contains(t, err, "t.Box.all: the generated BoxSelect has a member named all already")
+	})
+}
+
+// A prop of a member's name that is not written beside the member meets
+// nothing, and is written as it was.
+func TestMemberNamesNotMet(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields []*descriptorpb.FieldDescriptorProto
+	}{
+		// The key is never in a PatchRequest, and is the Select's `all`.
+		{"the key named ref", []*descriptorpb.FieldDescriptorProto{key("ref", 1)}},
+		{"the key named all", []*descriptorpb.FieldDescriptorProto{key("all", 1)}},
+		// An immutable field is not in the PatchRequest.
+		{"an immutable field named ref", []*descriptorpb.FieldDescriptorProto{key("id", 1), immutable("ref", 2)}},
+		// A field that is not nullable has no `_null` for another to meet.
+		{"a companion's name beside a field that has none", []*descriptorpb.FieldDescriptorProto{key("id", 1), implicit("note", 2), plain("note_null", 3)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, file("t/lot.proto", entity("Lot", true, tc.fields)))
+			require.Empty(t, res.GetError())
+			require.Len(t, res.GetFile(), 1)
+		})
+	}
 }
