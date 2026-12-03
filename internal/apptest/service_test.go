@@ -29,8 +29,10 @@ import (
 // fixture that was removed can leave its .pb.go behind, and a sweep would feed
 // the generator a source that no longer exists.
 var fixtures = []string{
+	"apptest/course.proto",
 	"apptest/edge.proto",
 	"apptest/field.proto",
+	"apptest/grade.proto",
 	"apptest/identifier.proto",
 	"apptest/index.proto",
 	"apptest/json.proto",
@@ -307,5 +309,33 @@ func TestContractTakesFileFeatures(t *testing.T) {
 	// The schema files that say presence alone say no feature in theirs.
 	for _, path := range []string{"apptest/user_svc.g.proto", "apptest/tenant_svc.g.proto"} {
 		x.NotContains(files[path], "option features.", path)
+	}
+}
+
+// An entity keyed by an enum another file declares, with an index part of
+// another enum of that file and a map whose values are the first, has a
+// contract that imports the file that declares them, once: the file of a type
+// is the one that declares it, not the one whose field names it.
+func TestContractImportsDeclaringFile(t *testing.T) {
+	x := require.New(t)
+
+	files := generate(t)
+	src, ok := files["apptest/course_svc.g.proto"]
+	x.True(ok, "generated: %v", slices.Sorted(maps.Keys(files)))
+	x.NotContains(files, "apptest/grade_svc.g.proto", "a file of no entity has no contract")
+
+	x.Contains(src, strings.Join([]string{
+		`import "apptest/course.proto";`,
+		`import "apptest/grade.proto";`,
+		"",
+	}, "\n"))
+	x.Equal(1, strings.Count(src, `import "apptest/grade.proto";`))
+
+	x.Contains(block(t, src, "message CourseRef"), "\t\tGrade grade = 1;")
+	x.Contains(block(t, src, "message CourseRefBySlot"), "\tTrack track = 2;")
+	for _, name := range []string{"CourseAddRequest", "CoursePatchRequest"} {
+		body := block(t, src, "message "+name)
+		x.Contains(body, "Track track = ", name)
+		x.Contains(body, "map<string, apptest.Grade> prerequisites = ", name)
 	}
 }

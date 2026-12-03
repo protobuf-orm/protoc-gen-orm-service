@@ -30,10 +30,16 @@ jobs:
 
       # Twice, and not by mistake, for the reason the plugin repositories run
       # it twice: the plugins in one invocation read the inputs as they were
-      # when it started, so a contract written by this run is only compiled by
-      # the next.
+      # when it started, so a contract written by this run is only read by the
+      # next.
       - run: buf generate
       - run: buf generate
+
+      # `buf generate` takes `buf.gen.yaml`'s inputs, which leave the
+      # contracts out (`exclude_paths`), so neither run above compiles one: a
+      # contract that does not compile passed both. `buf build` compiles the
+      # whole module, contracts included.
+      - run: buf build
 
       - run: git diff --exit-code
 

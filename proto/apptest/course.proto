@@ -1,0 +1,36 @@
+edition = "2023";
+
+package apptest;
+
+import "apptest/grade.proto";
+import "orm.proto";
+
+option go_package = "github.com/protobuf-orm/protoc-gen-orm-service/internal/apptest";
+
+// Course is keyed by an enum another file declares, has an index part of
+// another enum of that file, and a map whose values are the first, so its
+// contract names them in its reference, in the reference by the index and in
+// its requests, and imports grade.proto for them. Nothing but an enum is
+// taken from there: a message of another file was imported already, and an
+// enum alone is what was not.
+message Course {
+  Grade grade = 1 [(orm.field) = {key: true}];
+  Track track = 2 [(orm.field) = {}];
+  string room = 3 [(orm.field) = {}];
+  map<string, Grade> prerequisites = 4 [(orm.field) = {}];
+
+  option (orm.message) = {
+    rpc: {
+      add: {}
+      get: {}
+      patch: {}
+    }
+    indexes: [
+      {
+        name: "slot"
+        unique: true
+        refs: [{name: "track", number: 2}, {name: "room", number: 3}]
+      }
+    ]
+  };
+}
