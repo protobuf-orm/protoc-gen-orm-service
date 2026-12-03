@@ -1,15 +1,18 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/protobuf-orm/protobuf-orm/ormpb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/gofeaturespb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
@@ -100,6 +103,7 @@ func run(t *testing.T, files ...*descriptorpb.FileDescriptorProto) *pluginpb.Cod
 		fds = append(fds, protodesc.ToFileDescriptorProto(fd))
 	}
 	collect(ormpb.File_orm_proto)
+	collect(gofeaturespb.File_google_protobuf_go_features_proto)
 
 	paths := []string{}
 	for _, f := range files {
@@ -225,4 +229,86 @@ func TestRefNotAskedFor(t *testing.T) {
 	x.Empty(res.GetError())
 	x.Len(res.GetFile(), 1)
 	x.NotContains(res.GetFile()[0].GetContent(), "LotRef")
+}
+
+// withFeatures is the file `f` saying the features `fs` at its top.
+func withFeatures(f *descriptorpb.FileDescriptorProto, fs *descriptorpb.FeatureSet) *descriptorpb.FileDescriptorProto {
+	f.GetOptions().Features = fs
+	return f
+}
+
+// A contract says every file-level feature its schema file says, but
+// presence; a schema file that says none, or presence alone, gets the
+// contract it did.
+func TestContractTakesFileFeatures(t *testing.T) {
+	lot := func() *descriptorpb.FileDescriptorProto {
+		return file("t/lot.proto", entity("Lot", true, []*descriptorpb.FieldDescriptorProto{key("id", 1), plain("name", 2)}))
+	}
+	contract := func(t *testing.T, f *descriptorpb.FileDescriptorProto) string {
+		t.Helper()
+		res := run(t, f)
+		require.Empty(t, res.GetError())
+		require.Len(t, res.GetFile(), 1)
+		return res.GetFile()[0].GetContent()
+	}
+
+	plainContract := contract(t, lot())
+	require.NotContains(t, plainContract, "features")
+
+	t.Run("presence alone is not carried", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		fs.FieldPresence = descriptorpb.FeatureSet_IMPLICIT.Enum()
+		require.Equal(t, plainContract, contract(t, withFeatures(lot(), fs)))
+	})
+
+	t.Run("every other is, in the order of their numbers", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		fs.FieldPresence = descriptorpb.FeatureSet_IMPLICIT.Enum()
+		fs.JsonFormat = descriptorpb.FeatureSet_LEGACY_BEST_EFFORT.Enum()
+		fs.EnumType = descriptorpb.FeatureSet_CLOSED.Enum()
+		fs.Utf8Validation = descriptorpb.FeatureSet_NONE.Enum()
+		src := contract(t, withFeatures(lot(), fs))
+		require.Contains(t, src, strings.Join([]string{
+			"option features.enum_type = CLOSED;",
+			"option features.utf8_validation = NONE;",
+			"option features.json_format = LEGACY_BEST_EFFORT;",
+			`option go_package = "example.com/t";`,
+		}, "\n"))
+		require.NotContains(t, src, "option features.field_presence")
+	})
+
+	t.Run("a feature of an extension, with its import", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		proto.SetExtension(fs, gofeaturespb.E_Go, &gofeaturespb.GoFeatures{
+			ApiLevel: gofeaturespb.GoFeatures_API_OPAQUE.Enum(),
+		})
+		f := withFeatures(lot(), fs)
+		f.Dependency = append(f.Dependency, "google/protobuf/go_features.proto")
+		src := contract(t, f)
+		require.Contains(t, src, `import "google/protobuf/go_features.proto";`)
+		require.Contains(t, src, "option features.(pb.go).api_level = API_OPAQUE;\n")
+	})
+}
+
+// What a contract cannot say of its schema file's features is refused, naming
+// the file and the feature.
+func TestFileFeaturesRefused(t *testing.T) {
+	lot := func() *descriptorpb.FileDescriptorProto {
+		return file("t/lot.proto", entity("Lot", true, []*descriptorpb.FieldDescriptorProto{key("id", 1)}))
+	}
+
+	t.Run("one the contract's edition does not have", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		fs.EnforceNamingStyle = descriptorpb.FeatureSet_STYLE2024.Enum()
+		err := refuses(t, withFeatures(lot(), fs))
+		require.Contains(t, err, "t/lot.proto: option features.enforce_naming_style: the feature is introduced in EDITION_2024, and a contract is written in EDITION_2023: leave it out of the schema file")
+	})
+
+	t.Run("one the plugin cannot read", func(t *testing.T) {
+		fs := &descriptorpb.FeatureSet{}
+		// An extension of number 9995 that nothing in this plugin declares.
+		fs.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 9995, protowire.VarintType), 1))
+		err := refuses(t, withFeatures(lot(), fs))
+		require.Contains(t, err, "t/lot.proto: a feature under option features is one this plugin cannot read, so the contract cannot say it")
+	})
 }

@@ -86,18 +86,26 @@ func (w *work) newFile(src *protogen.File, entity graph.Entity) *ast.File {
 		return f
 	}
 
+	// The schema file's features, but presence: see [fileFeatures]. What
+	// cannot be carried is said on the work, which [App.Run] answers as its
+	// error, so that nothing is written.
+	features, imports, err := fileFeatures(src)
+	if err != nil {
+		w.errs = append(w.errs, err)
+	}
+
 	f = &ast.File{
 		Edition: ast.Edition2023,
 		Package: string(entity.Package()),
-		// TODO: copy options from the `src`?
-		Options: []ast.Option{
-			{
-				Known: true,
-				Name:  "go_package",
-				Value: ast.String(src.GoImportPath),
-			},
-		},
+		Options: append(features, ast.Option{
+			Known: true,
+			Name:  "go_package",
+			Value: ast.String(src.GoImportPath),
+		}),
 		Defs: []ast.TopLevelDef{},
+	}
+	for _, v := range imports {
+		f.Imports = append(f.Imports, ast.Import{Name: v})
 	}
 	w.files[path] = f
 
