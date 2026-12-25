@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -66,8 +67,35 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 		targets = append(targets, target{f, gf})
 	}
 
+	// What every file's contract has, before any is written: an edge may need a
+	// message of an entity that is come to later.
+	for _, t := range targets {
+		c := contract{}
+		for _, m := range t.f.Messages {
+			entity, ok := g.Entities[m.Desc.FullName()]
+			if !ok {
+				continue
+			}
+
+			if err := refuseMembers(entity); err != nil {
+				handle_err(err)
+				continue
+			}
+			fw, err := w.ask(entity)
+			if err != nil {
+				handle_err(err)
+				continue
+			}
+			c = append(c, fw)
+		}
+		c.fill()
+		w.contracts[t.f.Desc.Path()] = c
+	}
+
 	for _, t := range targets {
 		f, gf := t.f, t.gf
+		c := w.contracts[f.Desc.Path()]
+		w.refuseNeeds(ctx, c)
 
 		var pf *ast.File
 		for _, m := range f.Messages {
@@ -77,13 +105,8 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 			}
 
 			pf = w.newFile(f, entity)
-			if err := refuseMembers(entity); err != nil {
-				handle_err(err)
-				continue
-			}
-			if err := w.run(ctx, pf, entity); err != nil {
-				handle_err(err)
-				continue
+			if fw := c.find(entity); fw != nil {
+				w.write(pf, fw)
 			}
 		}
 		if pf == nil {
@@ -99,6 +122,15 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 	}
 	errs = append(errs, w.errs...)
 	if len(errs) > 0 {
+		// One reason may be come to more than once: a reference is written for
+		// its entity and for every edge that points at it, and an edge is in
+		// more than one request.
+		seen := map[string]bool{}
+		errs = slices.DeleteFunc(errs, func(err error) bool {
+			s := err.Error()
+			defer func() { seen[s] = true }()
+			return seen[s]
+		})
 		return fmt.Errorf("generate services: %w", errors.Join(errs...))
 	}
 

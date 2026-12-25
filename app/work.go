@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -29,6 +28,10 @@ type work struct {
 	// path to source proto file -> file structure
 	files map[string]*ast.File
 
+	// path to source proto file -> what is written for it: the files of this
+	// run, and the others an edge needed something of. See [work.targetHas].
+	contracts map[string]contract
+
 	// What could not be written where a message is defined, which has nowhere
 	// else to say it; [App.Run] answers them as its error, so that nothing is
 	// written. See [fileWork.xMsgRef].
@@ -44,6 +47,8 @@ func newWork(contractPath func(src string) (string, error)) *work {
 		defining: map[string]bool{},
 
 		files: map[string]*ast.File{},
+
+		contracts: map[string]contract{},
 	}
 }
 
@@ -56,7 +61,16 @@ type fileWork struct {
 
 	names []string
 	rpcs  []ast.ServiceBody
+
+	// What the messages above name of the entities the edges point at, and how
+	// many of them [contract.fill] has seen to.
+	needs  []need
+	filled int
 }
+
+// targetImport is what the key of an import begins with where it is the
+// contract of an edge's target that is imported, and not a file for a type.
+const targetImport = "_"
 
 func (w *work) newFileWork(entity graph.Entity) *fileWork {
 	fw := &fileWork{
@@ -138,7 +152,7 @@ func (w *fileWork) withEntity(e graph.Edge) *fileWork {
 		if err != nil {
 			w.root.errs = append(w.root.errs, fmt.Errorf("%s: the contract of %s, which the edge points at: %w", e.FullName(), v.FullName(), err))
 		} else {
-			w.imports["_"+string(v.FullName())] = p
+			w.imports[targetImport+string(v.FullName())] = p
 		}
 	}
 
@@ -223,7 +237,9 @@ func (w *fileWork) defineRpc(comment ast.Comment, v ast.Rpc) ast.Rpc {
 	return v
 }
 
-func (w *work) run(ctx context.Context, f *ast.File, entity graph.Entity) error {
+// ask writes what the verbs of the entity ask for. It is put in a file by
+// [work.write], after what the edges of the file need is there as well.
+func (w *work) ask(entity graph.Entity) (*fileWork, error) {
 	fw := w.newFileWork(entity)
 
 	rpcs := entity.Rpcs()
@@ -243,7 +259,7 @@ func (w *work) run(ctx context.Context, f *ast.File, entity graph.Entity) error 
 		// number surfaces here, naming the entity, instead of as a parse error
 		// in a generated file nobody wrote.
 		if _, err := graph.PatchLayout(entity); err != nil {
-			return err
+			return nil, err
 		}
 
 		fw.xRpcPatch()
@@ -259,8 +275,12 @@ func (w *work) run(ctx context.Context, f *ast.File, entity graph.Entity) error 
 		fw.xRpcErase()
 	}
 
+	return fw, nil
+}
+
+func (w *work) write(f *ast.File, fw *fileWork) {
 	f.Defs = append(f.Defs, ast.Service{
-		Name: entity.Name() + "Service",
+		Name: fw.entity.Name() + "Service",
 		Body: fw.rpcs,
 	})
 
@@ -277,8 +297,6 @@ func (w *work) run(ctx context.Context, f *ast.File, entity graph.Entity) error 
 		}
 		f.Defs = append(f.Defs, v)
 	}
-
-	return nil
 }
 
 func nameMsg(v graph.Entity, name string) string {

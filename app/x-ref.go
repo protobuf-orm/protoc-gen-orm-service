@@ -94,8 +94,8 @@ func refFor(entity graph.Entity) ([]graph.Elem, error) {
 // xMsgRef writes the entity's reference, or, where it cannot be written (see
 // [refFor]), says why on the work, which [App.Run] answers as its error. It is
 // refused there and not before because a reference is written only where
-// something asks for it: an entity that is asked nothing of is left as it
-// was.
+// something asks for it, a verb of the entity or an edge of its file (see
+// [contract.fill]): an entity that is asked nothing of is left as it was.
 func (w *fileWork) xMsgRef() ast.Message {
 	return w.defineMsg("Ref", func(m *ast.Message) {
 		members, err := refFor(w.entity)
@@ -146,7 +146,7 @@ func (w *fileWork) xMsgRefByIndex(index graph.Index) ast.Message {
 				f.Opts = w.fieldTypeOptions(u)
 
 			case graph.Edge:
-				f.Type = w.withEntity(u).xMsgRef().Name
+				f.Type = w.refOf(u)
 
 			default:
 				panic(errUnknownPropType)

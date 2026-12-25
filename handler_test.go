@@ -534,3 +534,180 @@ func TestEdgeToFileOfAnotherRun(t *testing.T) {
 		require.Empty(t, res.GetFile())
 	})
 }
+
+// messages are the names of the messages the contract writes, in order.
+func messages(src string) []string {
+	vs := []string{}
+	for _, l := range strings.Split(src, "\n") {
+		if v, ok := strings.CutPrefix(l, "message "); ok {
+			vs = append(vs, strings.TrimSuffix(v, " {"))
+		}
+	}
+	return vs
+}
+
+// What an edge names of an entity of its own file is written though no verb of
+// that entity asks for it, after what its verbs do ask for.
+func TestEdgeNeedsWithinFile(t *testing.T) {
+	id := key("id", 1)
+	owner := edge("owner", 2, "t.User")
+	byOwner := index("by_owner", true, owner)
+	pet := func(verbs ...string) *descriptorpb.DescriptorProto {
+		return asks("Pet", verbs, fields{id, owner})
+	}
+
+	for _, tc := range []struct {
+		name string
+		msgs []*descriptorpb.DescriptorProto
+		want []string
+	}{
+		{"a target with an Add alone, by an Add",
+			[]*descriptorpb.DescriptorProto{asks("User", []string{"add"}, fields{id}), pet("add")},
+			[]string{"UserAddRequest", "UserRef", "PetAddRequest"}},
+		{"and by a Patch",
+			[]*descriptorpb.DescriptorProto{asks("User", []string{"add"}, fields{id}), pet("patch")},
+			[]string{"UserAddRequest", "UserRef", "PetRef", "PetPatchRequest"}},
+		{"and by an index",
+			[]*descriptorpb.DescriptorProto{asks("User", []string{"add"}, fields{id}), asks("Pet", []string{"erase"}, fields{id, owner}, byOwner)},
+			[]string{"UserAddRequest", "UserRef", "PetRefByByOwner", "PetRef", "PetEraseResponse"}},
+		{"a target with no verb",
+			[]*descriptorpb.DescriptorProto{asks("User", nil, fields{id}), pet("add")},
+			[]string{"UserRef", "PetAddRequest"}},
+		{"a target declared after",
+			[]*descriptorpb.DescriptorProto{pet("add"), asks("User", nil, fields{id})},
+			[]string{"PetAddRequest", "UserRef"}},
+		{"the Select of a target without a Get",
+			[]*descriptorpb.DescriptorProto{asks("User", []string{"erase"}, fields{id}), pet("get")},
+			[]string{"UserRef", "UserEraseResponse", "UserSelect", "PetRef", "PetSelect", "PetGetRequest"}},
+		{"an edge to itself",
+			[]*descriptorpb.DescriptorProto{asks("User", []string{"add"}, fields{id, owner})},
+			[]string{"UserAddRequest", "UserRef"}},
+		{"what is written for an edge needs more of the same",
+			[]*descriptorpb.DescriptorProto{
+				asks("Site", nil, fields{id}),
+				asks("User", nil, fields{id, edge("site", 2, "t.Site")}, index("by_site", true, edge("site", 2, "t.Site"))),
+				pet("add"),
+			},
+			[]string{"SiteRef", "UserRefByBySite", "UserRef", "PetAddRequest"}},
+		{"an edge that nothing written names needs nothing",
+			[]*descriptorpb.DescriptorProto{asks("User", []string{"add"}, fields{id}), pet("erase")},
+			[]string{"UserAddRequest", "PetRef", "PetEraseResponse"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vs := contents(t, run(t, file("t/pet.proto", tc.msgs...)))
+			require.Equal(t, tc.want, messages(vs["t/pet_svc.g.proto"]))
+		})
+	}
+
+	// It was the only way to have such an edge, and it works.
+	t.Run("a reference declared by hand is the one named", func(t *testing.T) {
+		vs := contents(t, run(t, file("t/pet.proto",
+			asks("User", []string{"add"}, fields{id}), pet("add"),
+			&descriptorpb.DescriptorProto{Name: proto.String("UserRef")},
+		)))
+		require.Equal(t, []string{"UserAddRequest", "PetAddRequest"}, messages(vs["t/pet_svc.g.proto"]))
+	})
+
+	t.Run("a reference that cannot be written is refused, once", func(t *testing.T) {
+		name := plain("name", 2)
+		err := refuses(t, file("t/pet.proto", asks("User", nil, fields{id, name}, index("key", true, name)), pet("add", "patch")))
+		require.Equal(t, 1, strings.Count(err, `t.User: index "key" is named as the oneof of UserRef already is`), err)
+	})
+
+	t.Run("an entity inside a message has no contract", func(t *testing.T) {
+		outer := &descriptorpb.DescriptorProto{
+			Name:       proto.String("Outer"),
+			NestedType: []*descriptorpb.DescriptorProto{asks("User", []string{"get"}, fields{id})},
+		}
+		err := refuses(t, file("t/pet.proto", outer, asks("Pet", []string{"add"}, fields{id, edge("owner", 2, "t.Outer.User")})))
+		require.Contains(t, err, "t.Pet.owner: t.Outer.User, which the edge points at, is declared inside another message, and no contract is written for one that is: declare it at the top of its file")
+	})
+}
+
+// An edge of another file cannot have a message written for it, since the run
+// that writes the target's contract may not see the edge. It is refused, and
+// the same whether or not this run is that one.
+func TestEdgeNeedsOfAnotherFile(t *testing.T) {
+	id := key("id", 1)
+	owner := edge("owner", 2, "a.User")
+	user := func(verbs []string, more ...*descriptorpb.DescriptorProto) *descriptorpb.FileDescriptorProto {
+		return in("a", file("a/user.proto", append([]*descriptorpb.DescriptorProto{asks("User", verbs, fields{id})}, more...)...))
+	}
+	pet := func(verb string) *descriptorpb.FileDescriptorProto {
+		return in("b", file("b/pet.proto", asks("Pet", []string{verb}, fields{id, owner})), "a/user.proto")
+	}
+	// both answers the error of a run that writes both files and of one that
+	// writes pet.proto alone, which must be one.
+	both := func(t *testing.T, user, pet *descriptorpb.FileDescriptorProto) string {
+		t.Helper()
+		alone := runWith(t, Handler{}, files{user}, pet)
+		together := run(t, user, pet)
+		require.Equal(t, together.GetError(), alone.GetError())
+		return alone.GetError()
+	}
+
+	const (
+		ref = "b.Pet.owner: the contract would name a.UserRef, which the contract of a.User does not have: ask for get, patch, apply or erase in a.User"
+		sel = "b.Pet.owner: the contract would name a.UserSelect, which the contract of a.User does not have: ask for get in a.User"
+	)
+	for _, tc := range []struct {
+		pet  string
+		user string
+		want string
+	}{
+		{"add", "", ref},
+		{"add", "add", ref},
+		{"add", "get", ""},
+		{"add", "patch", ""},
+		{"add", "apply", ""},
+		{"add", "erase", ""},
+		{"patch", "add", ref},
+		{"get", "add", sel},
+		{"get", "patch", sel},
+		{"get", "apply", sel},
+		{"get", "erase", sel},
+		{"get", "get", ""},
+		// Its contract names nothing of User.
+		{"erase", "add", ""},
+	} {
+		t.Run(tc.pet+" on a target with "+tc.user, func(t *testing.T) {
+			verbs := []string{}
+			if tc.user != "" {
+				verbs = append(verbs, tc.user)
+			}
+			err := both(t, user(verbs), pet(tc.pet))
+			if tc.want == "" {
+				require.Empty(t, err)
+			} else {
+				require.Contains(t, err, tc.want)
+			}
+		})
+	}
+
+	t.Run("written for an edge of the target's own file", func(t *testing.T) {
+		friend := asks("Friend", []string{"add"}, fields{id, edge("of", 2, "a.User")})
+		require.Empty(t, both(t, user(nil, friend), pet("add")))
+	})
+
+	t.Run("a reference declared by hand is the one named", func(t *testing.T) {
+		u := user([]string{"add"}, &descriptorpb.DescriptorProto{Name: proto.String("UserRef")})
+		require.Contains(t, both(t, u, pet("add")), ref, "it is not seen from pet.proto's contract")
+
+		p := pet("add")
+		p.PublicDependency = []int32{1}
+		require.Empty(t, both(t, u, p), "and is where pet.proto imports its file publicly")
+	})
+
+	t.Run("a contract of an earlier run is not asked", func(t *testing.T) {
+		earlier := in("a", file("a/user_svc.g.proto", &descriptorpb.DescriptorProto{Name: proto.String("UserRef")}))
+		p := in("b", file("b/pet.proto", asks("Pet", []string{"add"}, fields{id, owner})), "a/user.proto", "a/user_svc.g.proto")
+		res := runWith(t, Handler{}, files{user([]string{"add"}), earlier}, p)
+		require.Contains(t, res.GetError(), ref)
+	})
+
+	// The rule does not write the message for the edge.
+	t.Run("the target is written as it was", func(t *testing.T) {
+		vs := contents(t, run(t, user([]string{"add"}), pet("erase")))
+		require.Equal(t, []string{"UserAddRequest"}, messages(vs["a/user_svc.g.proto"]))
+	})
+}

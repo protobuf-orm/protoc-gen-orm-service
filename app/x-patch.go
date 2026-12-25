@@ -45,7 +45,7 @@ func (w *fileWork) xMsgPatch() ast.Message {
 				f.Opts = w.fieldTypeOptions(p)
 
 			case graph.Edge:
-				f.Type = w.withEntity(p).xMsgRef().Name
+				f.Type = w.refOf(p)
 
 			default:
 				panic(errUnknownPropType)

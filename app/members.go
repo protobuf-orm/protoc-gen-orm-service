@@ -177,7 +177,7 @@ func fieldNames(m ast.Message) []string {
 	return vs
 }
 
-// writeEveryVerb writes the contract for the entity as [work.run] does, as
+// writeEveryVerb writes the contract for the entity as [work.ask] does, as
 // though it asked for every verb, and answers the messages written for it, in
 // the order they are. It is written apart from the contract being generated,
 // and what it cannot write is not said here: the contract's own run says it,
@@ -186,14 +186,14 @@ func writeEveryVerb(entity graph.Entity) []ast.Message {
 	// Where a contract is does not matter to what is in this one.
 	w := newWork(func(src string) (string, error) { return src, nil })
 
-	f := &ast.File{}
-	_ = w.run(context.Background(), f, everyVerb{entity})
+	fw, err := w.ask(everyVerb{entity})
+	if err != nil {
+		return nil
+	}
 
 	vs := []ast.Message{}
-	for _, d := range f.Defs {
-		if m, ok := d.(ast.Message); ok {
-			vs = append(vs, m)
-		}
+	for _, name := range fw.names {
+		vs = append(vs, fw.msgs[name])
 	}
 	return vs
 }

@@ -1,0 +1,55 @@
+edition = "2023";
+
+package apptest;
+
+import "orm.proto";
+
+option go_package = "github.com/protobuf-orm/protoc-gen-orm-service/internal/apptest";
+
+// What an edge names of the entity it points at is written where the two are
+// in one file, though no verb of that entity asks for it.
+
+// Step holds an edge to its own type and asks for an Add alone, whose request
+// names the StepRef that no verb writes.
+message Step {
+  string id = 1 [(orm.field) = {key: true}];
+
+  Step previous = 2 [(orm.edge) = {nullable: true}];
+
+  option (orm.message) = {
+    rpc: {add: {}}
+  };
+}
+
+// Aisle is asked for nothing. AisleRef is there for ShelfRef, which is there
+// for Item: by its index and in its requests. AisleSelect is there for
+// ShelfSelect, which is there for ItemSelect.
+message Aisle {
+  string id = 1 [(orm.field) = {key: true}];
+
+  option (orm.message) = {
+    rpc: {}
+  };
+}
+
+message Shelf {
+  string id = 1 [(orm.field) = {key: true}];
+
+  Aisle aisle = 2 [(orm.edge) = {}];
+  int32 level = 3 [(orm.field) = {}];
+
+  option (orm.message) = {
+    rpc: {}
+    indexes: [{name: "level", unique: true, refs: [{name: "aisle", number: 2}, {name: "level", number: 3}]}]
+  };
+}
+
+message Item {
+  string id = 1 [(orm.field) = {key: true}];
+
+  Shelf shelf = 2 [(orm.edge) = {}];
+
+  option (orm.message) = {
+    rpc: {add: {}, get: {}, patch: {}}
+  };
+}

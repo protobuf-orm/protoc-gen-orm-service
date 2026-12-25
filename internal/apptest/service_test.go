@@ -36,6 +36,7 @@ var fixtures = []string{
 	"apptest/identifier.proto",
 	"apptest/index.proto",
 	"apptest/json.proto",
+	"apptest/need.proto",
 	"apptest/tenant.proto",
 	"apptest/tree.proto",
 	"apptest/user.proto",
