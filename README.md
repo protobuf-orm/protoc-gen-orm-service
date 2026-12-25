@@ -64,8 +64,8 @@ Highlights of the mapping:
   own `UserRefBy<Index>` message). A member takes its field's number, or the
   index's: see protobuf-orm's indexes for why two of one number are refused.
   A unique field or the key named `key`, the oneof's own name, is refused, as
-  is an index named `key` or as another member; so is a unique edge, which is
-  not written as a way to name a row.
+  is an index named `key` or as another member, or one that names a field
+  twice; so is a unique edge, which is not written as a way to name a row.
   It is written where something names it: a verb other than `add`, or an edge
   declared in the same file. See
   [Schemas in several files](#schemas-in-several-files).

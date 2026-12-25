@@ -53,6 +53,12 @@ func refMembers(entity graph.Entity) ([]graph.Elem, error) {
 // indexes of one name the graph's). Two indexes whose names are not one may
 // still have one message between them, which is refused as well.
 //
+// That an index meets another member's name is refused by the graph as it
+// builds the entity, so no schema comes here with it. It is refused here all
+// the same: the count of the names that finds it is the one that finds the
+// oneof's, which only this generator knows, and a graph is handed to [App.Run]
+// by its caller.
+//
 // The names are read from what [fileWork.xMsgRef] writes, so a name it comes
 // to write is refused without anybody remembering to add it here.
 func refFor(entity graph.Entity) ([]graph.Elem, error) {
