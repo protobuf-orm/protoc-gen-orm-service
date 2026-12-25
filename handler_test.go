@@ -711,3 +711,53 @@ func TestEdgeNeedsOfAnotherFile(t *testing.T) {
 		require.Equal(t, []string{"UserAddRequest"}, messages(vs["a/user_svc.g.proto"]))
 	})
 }
+
+// A contract is of one schema file. A namer that gives two the same output is
+// refused, where it wrote both into it, or neither where one had no entity.
+func TestNamerOfOneOutput(t *testing.T) {
+	id := key("id", 1)
+	h := Handler{Namer: "all_svc.g.proto"}
+	user := func() *descriptorpb.FileDescriptorProto {
+		return file("t/user.proto", asks("User", []string{"get"}, fields{id}))
+	}
+	message := func(path string, name string) *descriptorpb.FileDescriptorProto {
+		return file(path, &descriptorpb.DescriptorProto{Name: proto.String(name)})
+	}
+	refused := func(t *testing.T, res *pluginpb.CodeGeneratorResponse, sources string) {
+		t.Helper()
+		require.Contains(t, res.GetError(), "namer: "+sources+" are given one output, t/all_svc.g.proto: name a contract after its schema file, with {{ .Name }}")
+		require.Empty(t, res.GetFile())
+	}
+
+	t.Run("two with entities", func(t *testing.T) {
+		pet := file("t/pet.proto", asks("Pet", []string{"get"}, fields{id}))
+		refused(t, runWith(t, h, nil, pet, user()), "t/pet.proto and t/user.proto")
+	})
+	t.Run("the first with none", func(t *testing.T) {
+		refused(t, runWith(t, h, nil, message("t/a.proto", "A"), user()), "t/a.proto and t/user.proto")
+	})
+	t.Run("the second with none", func(t *testing.T) {
+		refused(t, runWith(t, h, nil, user(), message("t/z.proto", "Z")), "t/user.proto and t/z.proto")
+	})
+	t.Run("an edge to one that another run writes", func(t *testing.T) {
+		pet := file("t/pet.proto", asks("Pet", []string{"add"}, fields{id, edge("owner", 2, "t.User")}))
+		pet.Dependency = append(pet.Dependency, "t/user.proto")
+		res := runWith(t, h, files{user()}, pet)
+		refused(t, res, "t/user.proto and t/pet.proto")
+		require.Contains(t, res.GetError(), "t.Pet.owner: ")
+	})
+
+	// What it is not refused for.
+	t.Run("one in each directory", func(t *testing.T) {
+		pet := in("b", file("b/pet.proto", asks("Pet", []string{"get"}, fields{id})))
+		require.Len(t, contents(t, runWith(t, h, nil, user(), pet)), 2)
+	})
+	t.Run("files with no entity, which have no contract", func(t *testing.T) {
+		require.Empty(t, contents(t, runWith(t, h, nil, message("t/a.proto", "A"), message("t/z.proto", "Z"))))
+	})
+	t.Run("the contract of an earlier run", func(t *testing.T) {
+		alone := contents(t, runWith(t, h, nil, user()))
+		earlier := message("t/all_svc.g.proto", "Earlier")
+		require.Equal(t, alone, contents(t, runWith(t, h, nil, earlier, user())))
+	})
+}

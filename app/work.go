@@ -151,6 +151,10 @@ func (w *fileWork) withEntity(e graph.Edge) *fileWork {
 		p, err := w.root.contractPath(v.Path())
 		if err != nil {
 			w.root.errs = append(w.root.errs, fmt.Errorf("%s: the contract of %s, which the edge points at: %w", e.FullName(), v.FullName(), err))
+		} else if p == w.path() {
+			// The import would be of the contract itself, and the name of
+			// nothing in it.
+			w.root.errs = append(w.root.errs, fmt.Errorf("%s: %w", e.FullName(), errOneOutput(p, v.Path(), w.entity.Path())))
 		} else {
 			w.imports[targetImport+string(v.FullName())] = p
 		}
