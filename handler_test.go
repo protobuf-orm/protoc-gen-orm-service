@@ -578,3 +578,37 @@ func TestNamesNotMet(t *testing.T) {
 		})
 	}
 }
+
+// A message field of DELIMITED encoding is written as its message type,
+// whether the field says the encoding or its file does. That the contract
+// compiles is `buf build`'s to say, of proto/apptest/delimited.proto.
+func TestDelimitedField(t *testing.T) {
+	contract := func(t *testing.T, onField, onFile *descriptorpb.FeatureSet) string {
+		t.Helper()
+		at := field("at", 2, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, ormpb.FieldOptions_builder{Type: ormpb.Type_TYPE_TIME.Enum(), Unique: proto.Bool(true)}.Build())
+		at.TypeName = proto.String(".google.protobuf.Timestamp")
+		at.Options.Features = onField
+		f := withTime(file("t/lot.proto", everyVerb("Lot")))
+		f.MessageType[0].Field = append(f.MessageType[0].Field, at)
+		res := run(t, withFeatures(f, onFile))
+		require.Empty(t, res.GetError())
+		require.Len(t, res.GetFile(), 1)
+		return res.GetFile()[0].GetContent()
+	}
+	delimited := &descriptorpb.FeatureSet{MessageEncoding: descriptorpb.FeatureSet_DELIMITED.Enum()}
+
+	prefixed := contract(t, nil, nil)
+	// The reference, the AddRequest and the PatchRequest.
+	require.Equal(t, 3, strings.Count(prefixed, "google.protobuf.Timestamp at = "))
+
+	t.Run("on the field", func(t *testing.T) {
+		require.Equal(t, prefixed, contract(t, delimited, nil))
+	})
+
+	t.Run("on the file, whose contract says it too", func(t *testing.T) {
+		option := "option features.message_encoding = DELIMITED;\n"
+		src := contract(t, nil, delimited)
+		require.Contains(t, src, option)
+		require.Equal(t, prefixed, strings.Replace(src, option, "", 1))
+	})
+}

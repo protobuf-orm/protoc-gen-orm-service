@@ -116,6 +116,10 @@ request would give them a second meaning. The generated field's wire type,
 number and presence stay the same. Regenerate the contracts and client code
 after updating the plugin; no database migration is needed for this metadata.
 
+A message field of `DELIMITED` encoding is written as any field of its message
+type, and its own `features.message_encoding` is not copied: how the contract is
+encoded is its file's to say, as below.
+
 ## Features of the schema file
 
 A contract is written in edition 2023 and says every file-level feature its
