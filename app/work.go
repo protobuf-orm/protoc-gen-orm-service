@@ -36,6 +36,9 @@ type work struct {
 	// else to say it; [App.Run] answers them as its error, so that nothing is
 	// written. See [fileWork.xMsgRef].
 	errs []error
+
+	// The names the contracts take in their packages. See [work.refuseNames].
+	claims []claim
 }
 
 func newWork(contractPath func(src string) (string, error)) *work {

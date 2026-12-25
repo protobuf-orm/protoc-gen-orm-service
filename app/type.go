@@ -19,12 +19,18 @@ func ProtoType(f graph.Field) (string, string) {
 // field that names the type, which an enum was taken to be, so an entity keyed
 // by, or holding, an enum of another file had a contract that could not find
 // it.
+//
+// A field of DELIMITED encoding is of [protoreflect.GroupKind], and so is a
+// group of proto2; either is written as its message type, since that is what
+// it has in an edition, where `group` is no word. How it is encoded is not
+// carried from the field: a contract has a wire of its own, which follows its
+// own file's features.
 func protoType(d protoreflect.FieldDescriptor) (string, string) {
 	kind := d.Kind()
 	switch kind {
 	case protoreflect.EnumKind:
 		return declared(d.Enum())
-	case protoreflect.MessageKind:
+	case protoreflect.MessageKind, protoreflect.GroupKind:
 		if d.IsMap() {
 			k := d.MapKey().Kind().String()
 			v, p := protoType(d.MapValue())

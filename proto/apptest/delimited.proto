@@ -1,0 +1,40 @@
+edition = "2023";
+
+package apptest;
+
+import "google/protobuf/timestamp.proto";
+import "orm.proto";
+
+// Every message field of this file is DELIMITED, which is how a group of
+// proto2 is written on the wire and in a descriptor, and is still a field of
+// its message's type in the source. Its contract writes it so wherever the
+// type is written: the reference, the reference by an index, and the
+// requests, beside a list and a map of a message.
+option features.message_encoding = DELIMITED;
+option go_package = "github.com/protobuf-orm/protoc-gen-orm-service/internal/apptest";
+
+message Shift {
+  string id = 1 [(orm.field) = {key: true}];
+  google.protobuf.Timestamp began = 2 [(orm.field) = {type: TYPE_TIME, unique: true}];
+  google.protobuf.Timestamp ended = 3 [(orm.field) = {type: TYPE_TIME}];
+  string post = 4 [(orm.field) = {}];
+  repeated google.protobuf.Timestamp breaks = 5 [(orm.field) = {type: TYPE_JSON}];
+  map<string, google.protobuf.Timestamp> rounds = 6 [(orm.field) = {}];
+
+  option (orm.message) = {
+    rpc: {
+      add: {}
+      get: {}
+      patch: {}
+      apply: {}
+      erase: {}
+    }
+    indexes: [
+      {
+        name: "ending"
+        unique: true
+        refs: [{name: "ended", number: 3}, {name: "post", number: 4}]
+      }
+    ]
+  };
+}

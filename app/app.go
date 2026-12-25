@@ -44,6 +44,8 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 	// other always do -- or in a file that another run writes, as every file of
 	// another directory is under buf's default strategy.
 	w := newWork(a.contractPath)
+	// Paths of the contracts that are written.
+	outputs := []string{}
 
 	type target struct {
 		f    *protogen.File
@@ -123,15 +125,18 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 			}
 
 			pf = w.newFile(f, entity)
+			n := len(pf.Defs)
 			if fw := c.find(entity); fw != nil {
 				w.write(pf, fw)
 			}
+			w.claim(entity, pf.Defs[n:])
 		}
 		if pf == nil {
 			// No entities in the file.
 			continue
 		}
 
+		outputs = append(outputs, t.path)
 		pf.Imports = unique(pf.Imports)
 
 		gf := p.NewGeneratedFile(t.path, f.GoImportPath)
@@ -144,6 +149,9 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 		pf.PrintTo(p)
 	}
 	errs = append(errs, w.errs...)
+	if err := w.refuseNames(p.Files, outputs); err != nil {
+		handle_err(err)
+	}
 	if len(errs) > 0 {
 		// One reason may be come to more than once: a reference is written for
 		// its entity and for every edge that points at it, and an edge is in
