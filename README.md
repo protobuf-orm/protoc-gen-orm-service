@@ -87,6 +87,18 @@ is every client's wire. The key, which is in neither, may be named `ref` or
 `all`. The set is read off the contract written for a probe entity
 (`app.ContractMembers`), not kept by hand.
 
+## Names of the generated messages
+
+Every name above is the entity's and a suffix, in the entity's package:
+`<Entity>Service`, `<Entity>Ref`, `<Entity>RefBy<Index>`, `<Entity>Select`,
+`<Entity>AddRequest` and so on. Where a message this run writes would take a
+name that something else has already, the run is refused, naming both: a
+message, enum, enum value, extension or service that a schema file declares
+(`message UserRef` beside an entity `User`), or a message of another entity's
+contract (the index `owner_ref` of `User` and the entity `UserRefByOwner` both
+make `UserRefByOwnerRef`). Only what is written is asked about: a `UserSelect`
+of your own is fine beside an entity `User` that asks for no `get`.
+
 ## Field types in requests
 
 A declared `(orm.field).type` follows a field into `AddRequest`, `PatchRequest`,
@@ -212,6 +224,7 @@ app/
   work.go          builds the AST (messages, refs, selects, requests) from the graph
   features.go      the schema file's features a contract takes
   members.go       the members a contract's messages have, and the props refused for them
+  names.go         the names a contract takes in its package, refused where another has one
   type.go          proto type-string mapping for a field (incl. map<>)
   x-*.go            one file per RPC (add/get/patch/apply/erase/ref/select)
 internal/ast/      a small proto-syntax AST + printer used to emit the .proto text

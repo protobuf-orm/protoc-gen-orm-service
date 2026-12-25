@@ -132,8 +132,13 @@ func (w *fileWork) xMsgRef() ast.Message {
 	})
 }
 
+// refByName is the name of the reference by the index, less the entity's.
+func refByName(index graph.Index) string {
+	return "RefBy" + strcase.ToPascal(index.Name())
+}
+
 func (w *fileWork) xMsgRefByIndex(index graph.Index) ast.Message {
-	return w.defineMsg("RefBy"+strcase.ToPascal(index.Name()), func(m *ast.Message) {
+	return w.defineMsg(refByName(index), func(m *ast.Message) {
 		for p := range index.Props() {
 			f := ast.MessageField{
 				Name:   p.Name(),
