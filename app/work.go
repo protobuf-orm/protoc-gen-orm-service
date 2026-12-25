@@ -13,8 +13,9 @@ import (
 )
 
 type work struct {
-	// entity fullname -> generated filepath
-	paths map[string]string
+	// path to source proto file -> path to its contract, whichever run writes
+	// it. See [App.contractPath].
+	contractPath func(src string) (string, error)
 
 	// type -> path
 	// e.g. "google.protobuf.Timestamp" -> "google/protobuf/timestamp.proto"
@@ -34,9 +35,9 @@ type work struct {
 	errs []error
 }
 
-func newWork() *work {
+func newWork(contractPath func(src string) (string, error)) *work {
 	return &work{
-		paths: map[string]string{},
+		contractPath: contractPath,
 
 		imports:  map[string]string{},
 		msgs:     map[string]ast.Message{},
@@ -112,30 +113,33 @@ func (w *work) newFile(src *protogen.File, entity graph.Entity) *ast.File {
 	return f
 }
 
-func (w *work) mustGetPath(v graph.Entity) string {
-	name := string(v.FullName())
-	p, ok := w.paths[name]
-	if !ok {
-		panic(fmt.Sprintf("generated filepath to the entity not found: %s", name))
-	}
-
+// path answers where the entity's contract is written. A namer that cannot say
+// is an error where the contract is to be written, or where an edge points at
+// it ([fileWork.withEntity]), and not here.
+func (w *fileWork) path() string {
+	p, _ := w.root.contractPath(w.entity.Path())
 	return p
 }
 
-func (w *fileWork) path() string {
-	return w.root.mustGetPath(w.entity)
-}
-
-// withEntity references message which defined by the given entity.
+// withEntity references message which defined by the entity the given edge
+// points at.
 //
 // An entity that lands in this same output file is referenced without an
 // import. That is only reachable when one source file declares more than one
 // entity and one of them holds an edge to another, so both are generated into
 // one file -- and a file that imports itself is a cycle the compiler refuses.
-func (w *fileWork) withEntity(v graph.Entity) *fileWork {
-	name := string(v.FullName())
-	if p := w.root.mustGetPath(v); p != w.path() {
-		w.imports["_"+name] = p
+//
+// Any other is imported from the contract the namer gives its schema file,
+// which this run may not be the one to write.
+func (w *fileWork) withEntity(e graph.Edge) *fileWork {
+	v := e.Target()
+	if v.Path() != w.entity.Path() {
+		p, err := w.root.contractPath(v.Path())
+		if err != nil {
+			w.root.errs = append(w.root.errs, fmt.Errorf("%s: the contract of %s, which the edge points at: %w", e.FullName(), v.FullName(), err))
+		} else {
+			w.imports["_"+string(v.FullName())] = p
+		}
 	}
 
 	return w.root.newFileWork(v)

@@ -10,7 +10,7 @@ func (w *fileWork) xMsgSelect() ast.Message {
 		for p := range w.entity.Props() {
 			t := "bool"
 			if f, ok := p.(graph.Edge); ok {
-				t = w.withEntity(f.Target()).xMsgSelect().Name
+				t = w.withEntity(f).xMsgSelect().Name
 			}
 
 			m.Body = append(m.Body, ast.MessageField{

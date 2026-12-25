@@ -146,7 +146,7 @@ func (w *fileWork) xMsgRefByIndex(index graph.Index) ast.Message {
 				f.Opts = w.fieldTypeOptions(u)
 
 			case graph.Edge:
-				f.Type = w.withEntity(u.Target()).xMsgRef().Name
+				f.Type = w.withEntity(u).xMsgRef().Name
 
 			default:
 				panic(errUnknownPropType)

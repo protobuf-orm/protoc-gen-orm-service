@@ -135,7 +135,7 @@ func probeMembers() members {
 	}
 
 	set := []Members{}
-	for _, m := range writeEveryVerb(g, probe) {
+	for _, m := range writeEveryVerb(probe) {
 		names := fieldNames(m)
 		if !slices.ContainsFunc(names, func(n string) bool { return slices.Contains(props, n) }) {
 			continue
@@ -182,11 +182,9 @@ func fieldNames(m ast.Message) []string {
 // the order they are. It is written apart from the contract being generated,
 // and what it cannot write is not said here: the contract's own run says it,
 // where the entity asks for it.
-func writeEveryVerb(g *graph.Graph, entity graph.Entity) []ast.Message {
-	w := newWork()
-	for name, e := range g.Entities {
-		w.paths[string(name)] = e.Path()
-	}
+func writeEveryVerb(entity graph.Entity) []ast.Message {
+	// Where a contract is does not matter to what is in this one.
+	w := newWork(func(src string) (string, error) { return src, nil })
 
 	f := &ast.File{}
 	_ = w.run(context.Background(), f, everyVerb{entity})
@@ -232,7 +230,7 @@ func (anyAddMany) Max() int { return graph.DefaultAddManyMax }
 // the entity asks for today, and only where it is written beside the member:
 // the key is never in a PatchRequest and is `all` in a Select, so a key named
 // `ref` or `all` meets nothing.
-func refuseMembers(g *graph.Graph, entity graph.Entity) error {
+func refuseMembers(entity graph.Entity) error {
 	s := readMembers()
 	if s.err != nil {
 		return s.err
@@ -245,7 +243,7 @@ func refuseMembers(g *graph.Graph, entity graph.Entity) error {
 	}
 
 	errs := []error{}
-	for _, m := range writeEveryVerb(g, entity) {
+	for _, m := range writeEveryVerb(entity) {
 		message := strings.TrimPrefix(m.Name, nameMsg(entity, ""))
 		if !checked[message] {
 			continue

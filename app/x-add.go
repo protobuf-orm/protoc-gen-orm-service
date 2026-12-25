@@ -91,7 +91,7 @@ func (w *fileWork) xMsgAddRequest() ast.Message {
 				}
 
 			case graph.Edge:
-				f.Type = w.withEntity(p.Target()).xMsgRef().Name
+				f.Type = w.withEntity(p).xMsgRef().Name
 
 			default:
 				panic(errUnknownPropType)

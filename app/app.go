@@ -41,16 +41,16 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 		errs = append(errs, err)
 	}
 
-	w := newWork()
+	// Where a contract is written is asked of the namer by the path of its
+	// schema file, and not of the files this run writes: an edge may point at
+	// an entity declared further down the same file -- two that point at each
+	// other always do -- or in a file that another run writes, as every file of
+	// another directory is under buf's default strategy.
+	w := newWork(a.contractPath)
 
-	// Where every entity's contract is written, before any is: an edge may
-	// point at an entity declared further down the same file -- two that
-	// point at each other always do -- and the one written first has to know
-	// where the other's messages are.
 	type target struct {
-		f    *protogen.File
-		gf   *protogen.GeneratedFile
-		path string
+		f  *protogen.File
+		gf *protogen.GeneratedFile
 	}
 	targets := []target{}
 	for _, f := range p.Files {
@@ -58,18 +58,12 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 			continue
 		}
 
-		gf, path, err := a.newGeneratedFile(p, f)
+		gf, err := a.newGeneratedFile(p, f)
 		if err != nil {
 			handle_err(err)
 			continue
 		}
-		targets = append(targets, target{f, gf, path})
-
-		for _, m := range f.Messages {
-			if entity, ok := g.Entities[m.Desc.FullName()]; ok {
-				w.paths[string(entity.FullName())] = path
-			}
-		}
+		targets = append(targets, target{f, gf})
 	}
 
 	for _, t := range targets {
@@ -83,7 +77,7 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 			}
 
 			pf = w.newFile(f, entity)
-			if err := refuseMembers(g, entity); err != nil {
+			if err := refuseMembers(entity); err != nil {
 				handle_err(err)
 				continue
 			}
@@ -111,20 +105,29 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 	return nil
 }
 
-func (a *App) newGeneratedFile(p *protogen.Plugin, f *protogen.File) (*protogen.GeneratedFile, string, error) {
-	dir, name := filepath.Split(f.Desc.Path())
+// contractPath answers the path of the contract written for the schema file at
+// the path src, by the namer alone: it is the same whether or not this run is
+// the one that writes it, so a contract can import one that another run does.
+func (a *App) contractPath(src string) (string, error) {
+	dir, name := filepath.Split(src)
 	name = strings.TrimSuffix(name, filepath.Ext(name))
 
 	var b bytes.Buffer
 	if err := a.namer.Execute(&b, struct{ Name string }{Name: name}); err != nil {
-		return nil, "", fmt.Errorf("name %s: %w", f.GeneratedFilenamePrefix, err)
+		return "", fmt.Errorf("name %s: %w", src, err)
 	}
-	name = b.String()
-	path := filepath.Join(dir, name)
+	return filepath.Join(dir, b.String()), nil
+}
+
+func (a *App) newGeneratedFile(p *protogen.Plugin, f *protogen.File) (*protogen.GeneratedFile, error) {
+	path, err := a.contractPath(f.Desc.Path())
+	if err != nil {
+		return nil, err
+	}
 
 	gf, ok := a.gfs[path]
 	if ok {
-		return gf, path, nil
+		return gf, nil
 	} else {
 		gf = p.NewGeneratedFile(path, f.GoImportPath)
 		a.gfs[path] = gf
@@ -135,7 +138,7 @@ func (a *App) newGeneratedFile(p *protogen.Plugin, f *protogen.File) (*protogen.
 	gf.P(`// source: `, f.Desc.Path())
 	gf.P("")
 
-	return gf, path, nil
+	return gf, nil
 }
 
 func unique[T comparable](input []T) []T {
