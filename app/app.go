@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
+	"path"
 	"slices"
 	"strings"
 	"text/template"
@@ -163,15 +163,19 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 // contractPath answers the path of the contract written for the schema file at
 // the path src, by the namer alone: it is the same whether or not this run is
 // the one that writes it, so a contract can import one that another run does.
+//
+// Both are protobuf's paths, which are separated by slashes on every system,
+// and the answer is written into the contracts that import this one; so it is
+// not `path/filepath` that reads them.
 func (a *App) contractPath(src string) (string, error) {
-	dir, name := filepath.Split(src)
-	name = strings.TrimSuffix(name, filepath.Ext(name))
+	dir, name := path.Split(src)
+	name = strings.TrimSuffix(name, path.Ext(name))
 
 	var b bytes.Buffer
 	if err := a.namer.Execute(&b, struct{ Name string }{Name: name}); err != nil {
 		return "", fmt.Errorf("name %s: %w", src, err)
 	}
-	return filepath.Join(dir, b.String()), nil
+	return path.Join(dir, b.String()), nil
 }
 
 // errOneOutput refuses a namer that gives the schema files one contract. They
