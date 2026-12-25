@@ -96,7 +96,9 @@ name that something else has already, the run is refused, naming both: a
 message, enum, enum value, extension or service that a schema file declares
 (`message UserRef` beside an entity `User`), or a message of another entity's
 contract (the index `owner_ref` of `User` and the entity `UserRefByOwner` both
-make `UserRefByOwnerRef`). Only what is written is asked about: a `UserSelect`
+make `UserRefByOwnerRef`). Two indexes of one entity whose names make one
+`<Entity>RefBy<Index>`, such as `by_x` and `ByX`, are refused too, unless they
+are over the same fields. Only what is written is asked about: a `UserSelect`
 of your own is fine beside an entity `User` that asks for no `get`.
 
 ## Field types in requests

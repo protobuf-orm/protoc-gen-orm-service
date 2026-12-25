@@ -174,6 +174,17 @@ func TestRefusedBeforeWriting(t *testing.T) {
 		require.NotContains(t, err, `field "code"`, "the index is the one named for it")
 	})
 
+	for _, name := range []string{"byX", "ByX"} {
+		t.Run("two indexes of one message, by_x and "+name, func(t *testing.T) {
+			err := refuses(t, file("t/lot.proto", entity("Lot", true,
+				[]*descriptorpb.FieldDescriptorProto{key("id", 1), product, ordinal, serial},
+				index("by_x", true, product, serial),
+				index(name, true, ordinal, serial),
+			)))
+			require.Contains(t, err, `t.Lot: index "by_x" and index "`+name+`" are both referenced by the generated LotRefByByX, and are not over the same fields: name one of them otherwise`)
+		})
+	}
+
 	t.Run("a unique field named as the reference's oneof", func(t *testing.T) {
 		k := field("key", 5, descriptorpb.FieldDescriptorProto_TYPE_STRING, ormpb.FieldOptions_builder{Unique: proto.Bool(true)}.Build())
 		err := refuses(t, file("t/lot.proto", entity("Lot", true,
@@ -232,6 +243,33 @@ func TestRefNotAskedFor(t *testing.T) {
 	x.Empty(res.GetError())
 	x.Len(res.GetFile(), 1)
 	x.NotContains(res.GetFile()[0].GetContent(), "LotRef")
+}
+
+// Two indexes whose names make one message are written as they were where the
+// message is right for both, or is written for one of them alone.
+func TestIndexesOfOneMessage(t *testing.T) {
+	product, ordinal := plain("product", 2), plain("ordinal", 3)
+	hidden := index("ByX", true, ordinal, product)
+	hidden.SetHidden(true)
+
+	for _, tc := range []struct {
+		name   string
+		second *ormpb.Index
+	}{
+		{"over the same fields", index("ByX", true, ordinal, product)},
+		{"one of them hidden", hidden},
+		{"one of them not unique", index("ByX", false, ordinal)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, file("t/lot.proto", entity("Lot", true,
+				[]*descriptorpb.FieldDescriptorProto{key("id", 1), product, ordinal},
+				index("by_x", true, product, ordinal), tc.second,
+			)))
+			require.Empty(t, res.GetError())
+			require.Len(t, res.GetFile(), 1)
+			require.Equal(t, 1, strings.Count(res.GetFile()[0].GetContent(), "message LotRefByByX {"))
+		})
+	}
 }
 
 // withFeatures is the file `f` saying the features `fs` at its top.
