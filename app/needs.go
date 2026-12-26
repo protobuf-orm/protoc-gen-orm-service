@@ -147,6 +147,11 @@ func (w *work) refuseNeeds(ctx context.Context, c contract) {
 	for _, fw := range c {
 		for _, n := range fw.needs {
 			target := n.edge.Target()
+			// The graph refuses such an entity as it is parsed, so no schema
+			// comes here with one. It is still asked, since the graph is handed
+			// to [App.Run] by its caller, and [work.targetHas] takes a target it
+			// does not find for one that is refused already: this one would be
+			// named and written nowhere.
 			if _, ok := target.Descriptor().Parent().(protoreflect.FileDescriptor); !ok {
 				w.errs = append(w.errs, fmt.Errorf("%s: %s, which the edge points at, is declared inside another message, and no contract is written for one that is: declare it at the top of its file", n.edge.FullName(), target.FullName()))
 				continue

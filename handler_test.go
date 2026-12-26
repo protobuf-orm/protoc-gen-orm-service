@@ -172,14 +172,30 @@ func TestRefusedBeforeWriting(t *testing.T) {
 		require.Contains(t, err, `t.Lot: index "key" is named as the oneof of LotRef already is: name the index otherwise`)
 	})
 
-	t.Run("an index named as another member of the reference", func(t *testing.T) {
+	t.Run("an index named as another member of the reference, from the graph", func(t *testing.T) {
 		code := field("code", 5, descriptorpb.FieldDescriptorProto_TYPE_STRING, ormpb.FieldOptions_builder{Unique: proto.Bool(true)}.Build())
 		err := refuses(t, file("t/lot.proto", entity("Lot", true,
 			[]*descriptorpb.FieldDescriptorProto{key("id", 1), product, ordinal, code},
 			index("code", true, product, ordinal),
 		)))
-		require.Contains(t, err, `t.Lot: index "code" is named as a member of LotRef already is: name the index otherwise`)
-		require.NotContains(t, err, `field "code"`, "the index is the one named for it")
+		require.Contains(t, err, `parse entities: t/lot.proto: t.Lot: the reference would have 2 members named "code", field "code" and index "code": name the index otherwise`)
+	})
+
+	t.Run("an index named as the key, from the graph", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto", entity("Lot", true,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), product, ordinal},
+			index("id", true, product, ordinal),
+		)))
+		require.Contains(t, err, `parse entities: t/lot.proto: t.Lot: the reference would have 2 members named "id", key "id" and index "id": name the index otherwise`)
+	})
+
+	// It was written as two fields of one name in LotRefByProduct.
+	t.Run("an index that names a prop twice, from the graph", func(t *testing.T) {
+		err := refuses(t, file("t/lot.proto", entity("Lot", true,
+			[]*descriptorpb.FieldDescriptorProto{key("id", 1), product, ordinal},
+			index("by_product", true, product, ordinal, product),
+		)))
+		require.Contains(t, err, "parse entities: t/lot.proto: t.Lot.{indexes}[0(by_product)][2(product:2)]: the index names this prop already, at [0]: name each prop once")
 	})
 
 	for _, name := range []string{"byX", "ByX"} {
@@ -809,13 +825,14 @@ func TestEdgeNeedsWithinFile(t *testing.T) {
 		require.Equal(t, 1, strings.Count(err, `t.User: index "key" is named as the oneof of UserRef already is`), err)
 	})
 
-	t.Run("an entity inside a message has no contract", func(t *testing.T) {
+	t.Run("an entity inside a message is none, from the graph", func(t *testing.T) {
 		outer := &descriptorpb.DescriptorProto{
 			Name:       proto.String("Outer"),
 			NestedType: []*descriptorpb.DescriptorProto{asks("User", []string{"get"}, fields{id})},
 		}
 		err := refuses(t, file("t/pet.proto", outer, asks("Pet", []string{"add"}, fields{id, edge("owner", 2, "t.Outer.User")})))
-		require.Contains(t, err, "t.Pet.owner: t.Outer.User, which the edge points at, is declared inside another message, and no contract is written for one that is: declare it at the top of its file")
+		require.Contains(t, err, "parse entities: t/pet.proto: t.Outer.User: an entity is written into Go by its name")
+		require.Contains(t, err, "declare the entity at the top of its file")
 	})
 }
 
