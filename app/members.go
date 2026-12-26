@@ -135,7 +135,7 @@ func probeMembers() members {
 	}
 
 	set := []Members{}
-	for _, m := range writeEveryVerb(g, probe) {
+	for _, m := range writeEveryVerb(probe) {
 		names := fieldNames(m)
 		if !slices.ContainsFunc(names, func(n string) bool { return slices.Contains(props, n) }) {
 			continue
@@ -177,25 +177,23 @@ func fieldNames(m ast.Message) []string {
 	return vs
 }
 
-// writeEveryVerb writes the contract for the entity as [work.run] does, as
+// writeEveryVerb writes the contract for the entity as [work.ask] does, as
 // though it asked for every verb, and answers the messages written for it, in
 // the order they are. It is written apart from the contract being generated,
 // and what it cannot write is not said here: the contract's own run says it,
 // where the entity asks for it.
-func writeEveryVerb(g *graph.Graph, entity graph.Entity) []ast.Message {
-	w := newWork()
-	for name, e := range g.Entities {
-		w.paths[string(name)] = e.Path()
+func writeEveryVerb(entity graph.Entity) []ast.Message {
+	// Where a contract is does not matter to what is in this one.
+	w := newWork(func(src string) (string, error) { return src, nil })
+
+	fw, err := w.ask(everyVerb{entity})
+	if err != nil {
+		return nil
 	}
 
-	f := &ast.File{}
-	_ = w.run(context.Background(), f, everyVerb{entity})
-
 	vs := []ast.Message{}
-	for _, d := range f.Defs {
-		if m, ok := d.(ast.Message); ok {
-			vs = append(vs, m)
-		}
+	for _, name := range fw.names {
+		vs = append(vs, fw.msgs[name])
 	}
 	return vs
 }
@@ -232,7 +230,7 @@ func (anyAddMany) Max() int { return graph.DefaultAddManyMax }
 // the entity asks for today, and only where it is written beside the member:
 // the key is never in a PatchRequest and is `all` in a Select, so a key named
 // `ref` or `all` meets nothing.
-func refuseMembers(g *graph.Graph, entity graph.Entity) error {
+func refuseMembers(entity graph.Entity) error {
 	s := readMembers()
 	if s.err != nil {
 		return s.err
@@ -245,7 +243,7 @@ func refuseMembers(g *graph.Graph, entity graph.Entity) error {
 	}
 
 	errs := []error{}
-	for _, m := range writeEveryVerb(g, entity) {
+	for _, m := range writeEveryVerb(entity) {
 		message := strings.TrimPrefix(m.Name, nameMsg(entity, ""))
 		if !checked[message] {
 			continue

@@ -66,9 +66,13 @@ Highlights of the mapping:
   A unique field or the key named `key`, the oneof's own name, is refused, as
   is an index named `key` or as another member; so is a unique edge, which is
   not written as a way to name a row.
+  It is written where something names it: a verb other than `add`, or an edge
+  declared in the same file. See
+  [Schemas in several files](#schemas-in-several-files).
 - **`UserAddRequest`** contains only the props you can supply at creation time
   (the key and `version` fields are excluded).
-- **`UserSelect`** is a field mask used by `Get`.
+- **`UserSelect`** is a field mask used by `Get`, and by the `Select` of an
+  entity with an edge to `User`.
 - **`UserPatchRequest`** adds a `<field>_null` boolean for nullable fields and a
   `<field>_force` boolean for the optimistic-locking `version` field.
 - **`UserApplyRequest`**, where the entity asks for `apply`, carries a
@@ -99,7 +103,9 @@ contract (the index `owner_ref` of `User` and the entity `UserRefByOwner` both
 make `UserRefByOwnerRef`). Two indexes of one entity whose names make one
 `<Entity>RefBy<Index>`, such as `by_x` and `ByX`, are refused too, unless they
 are over the same fields. Only what is written is asked about: a `UserSelect`
-of your own is fine beside an entity `User` that asks for no `get`.
+of your own is fine beside an entity `User` that asks for no `get`. Where
+an edge of `User`'s file names it, it is yours that is named if the contract
+sees it, and it is refused as above if not.
 
 ## Field types in requests
 
@@ -220,6 +226,34 @@ Options (`opt`):
 | -------- | -------------------------- | -------------------------------------------------- |
 | `namer`  | `{{ .Name }}_svc.g.proto`  | Go text/template for the output filename per file. |
 
+`{{ .Name }}` is the schema file's name less its extension, and the contract is
+written beside the schema file. Each schema file has a contract of its own, so a
+namer that gives two of them one output is refused, naming both; two files that
+hold no entity have no contract and may be named alike.
+
+### Schemas in several files
+
+What is written for a schema file depends on that file and what it imports, and
+not on which other files are in the same run. So it is the same however buf
+invokes the plugin: once for each directory, which is its default, once over
+everything with `strategy: all`, or over one file with `--path`.
+
+An edge may point at an entity of any file. The contract then imports the
+contract of that file, by the path this run's `namer` gives it, whether or not
+this run writes it. If another run does, that run has to have the same `namer`
+and `out`; a dependency that ships no contracts has to be generated too.
+
+What an edge names of its target is `<Target>Ref`, in `AddRequest`,
+`PatchRequest` and a `RefBy<Index>`, and `<Target>Select`, in the `Select`:
+
+- **In the same file**, an entity's edge to itself included, they are written for
+  the edge if the target's verbs do not ask for them.
+- **In another file** they have to be there already, since the run that writes
+  the target's contract may not see the edge. An edge that needs one that is not
+  there is refused. The error names the edge and what the target has to ask for:
+  any of `get`, `patch`, `apply` and `erase` for the `Ref`, and `get` for the
+  `Select`.
+
 ## Structure
 
 ```
@@ -227,6 +261,7 @@ main.go            flag parsing; wires protogen → Handler
 handler.go         parses files into a protobuf-orm graph.Graph, runs app
 app/
   app.go           per-file driver: one ast.File per source, one service per entity
+  needs.go         what an edge names of its target: written in its own file, refused across files
   work.go          builds the AST (messages, refs, selects, requests) from the graph
   features.go      the schema file's features a contract takes
   members.go       the members a contract's messages have, and the props refused for them

@@ -2,6 +2,7 @@ version: v2
 inputs:
   - directory: proto
     exclude_paths:
+      - proto/apptest/across/badge_svc.g.proto
       - proto/apptest/course_svc.g.proto
       - proto/apptest/delimited_svc.g.proto
       - proto/apptest/edge_svc.g.proto
@@ -9,6 +10,7 @@ inputs:
       - proto/apptest/identifier_svc.g.proto
       - proto/apptest/index_svc.g.proto
       - proto/apptest/json_svc.g.proto
+      - proto/apptest/need_svc.g.proto
       - proto/apptest/tenant_svc.g.proto
       - proto/apptest/tree_svc.g.proto
       - proto/apptest/user_svc.g.proto

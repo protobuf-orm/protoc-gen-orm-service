@@ -1,0 +1,22 @@
+edition = "2023";
+
+package apptest.across;
+
+import "apptest/user.proto";
+import "orm.proto";
+
+option go_package = "github.com/protobuf-orm/protoc-gen-orm-service/internal/apptest/across";
+
+// Badge is in a directory of its own, and its edge points at an entity of
+// another. buf runs a plugin once for each directory, so the run that writes
+// its contract is not the one that writes User's, and imports it all the same.
+message Badge {
+  string id = 1 [(orm.field) = {key: true}];
+
+  apptest.User holder = 2 [(orm.edge) = {}];
+
+  option (orm.message) = {
+    rpc: {add: {}, get: {}, patch: {}, erase: {}}
+    indexes: [{name: "holder_ref", unique: true, refs: [{name: "holder", number: 2}]}]
+  };
+}
