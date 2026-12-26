@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/ettle/strcase v0.2.0
-	github.com/protobuf-orm/protobuf-orm v0.0.0-20261225175549-9226d2dc1fd1
+	github.com/protobuf-orm/protobuf-orm v0.0.0-20261226070251-288c6547cbb0
 	github.com/stretchr/testify v1.10.0
 	google.golang.org/protobuf v1.36.11
 )
