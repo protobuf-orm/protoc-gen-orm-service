@@ -174,6 +174,17 @@ func TestRefusedBeforeWriting(t *testing.T) {
 		require.NotContains(t, err, `field "code"`, "the index is the one named for it")
 	})
 
+	for _, name := range []string{"byX", "ByX"} {
+		t.Run("two indexes of one message, by_x and "+name, func(t *testing.T) {
+			err := refuses(t, file("t/lot.proto", entity("Lot", true,
+				[]*descriptorpb.FieldDescriptorProto{key("id", 1), product, ordinal, serial},
+				index("by_x", true, product, serial),
+				index(name, true, ordinal, serial),
+			)))
+			require.Contains(t, err, `t.Lot: index "by_x" and index "`+name+`" are both referenced by the generated LotRefByByX, and are not over the same fields: name one of them otherwise`)
+		})
+	}
+
 	t.Run("a unique field named as the reference's oneof", func(t *testing.T) {
 		k := field("key", 5, descriptorpb.FieldDescriptorProto_TYPE_STRING, ormpb.FieldOptions_builder{Unique: proto.Bool(true)}.Build())
 		err := refuses(t, file("t/lot.proto", entity("Lot", true,
@@ -232,6 +243,33 @@ func TestRefNotAskedFor(t *testing.T) {
 	x.Empty(res.GetError())
 	x.Len(res.GetFile(), 1)
 	x.NotContains(res.GetFile()[0].GetContent(), "LotRef")
+}
+
+// Two indexes whose names make one message are written as they were where the
+// message is right for both, or is written for one of them alone.
+func TestIndexesOfOneMessage(t *testing.T) {
+	product, ordinal := plain("product", 2), plain("ordinal", 3)
+	hidden := index("ByX", true, ordinal, product)
+	hidden.SetHidden(true)
+
+	for _, tc := range []struct {
+		name   string
+		second *ormpb.Index
+	}{
+		{"over the same fields", index("ByX", true, ordinal, product)},
+		{"one of them hidden", hidden},
+		{"one of them not unique", index("ByX", false, ordinal)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, file("t/lot.proto", entity("Lot", true,
+				[]*descriptorpb.FieldDescriptorProto{key("id", 1), product, ordinal},
+				index("by_x", true, product, ordinal), tc.second,
+			)))
+			require.Empty(t, res.GetError())
+			require.Len(t, res.GetFile(), 1)
+			require.Equal(t, 1, strings.Count(res.GetFile()[0].GetContent(), "message LotRefByByX {"))
+		})
+	}
 }
 
 // withFeatures is the file `f` saying the features `fs` at its top.
@@ -416,4 +454,161 @@ func TestMemberNamesNotMet(t *testing.T) {
 			require.Len(t, res.GetFile(), 1)
 		})
 	}
+}
+
+// message is a message that is no entity.
+func message(name string) *descriptorpb.DescriptorProto {
+	return &descriptorpb.DescriptorProto{Name: proto.String(name)}
+}
+
+// everyVerb is an entity that asks for every verb.
+func everyVerb(name string) *descriptorpb.DescriptorProto {
+	m := entity(name, true, []*descriptorpb.FieldDescriptorProto{key("id", 1)})
+	proto.SetExtension(m.Options, ormpb.E_Message, ormpb.MessageOptions_builder{
+		Rpc: ormpb.RpcOptions_builder{
+			Add:   ormpb.RpcAdd_builder{Many: &ormpb.RpcAddMany{}}.Build(),
+			Get:   &ormpb.RpcGet{},
+			Patch: &ormpb.RpcPatch{},
+			Apply: &ormpb.RpcApply{},
+			Erase: &ormpb.RpcErase{},
+		}.Build(),
+	}.Build())
+	return m
+}
+
+// A name a contract takes in its package that something else has already is
+// refused, naming both: the compiler would report the schema's file, which
+// says nothing of a generator.
+func TestNamesRefused(t *testing.T) {
+	for _, suffix := range []string{
+		"Ref", "Select", "AddRequest", "AddManyRequest", "AddManyResponse",
+		"GetRequest", "PatchRequest", "ApplyRequest", "EraseResponse",
+	} {
+		t.Run("a declared message named User"+suffix, func(t *testing.T) {
+			err := refuses(t, file("t/user.proto", everyVerb("User"), message("User"+suffix)))
+			require.Contains(t, err, "t.User: the generated message t.User"+suffix+" has the name of the message declared in t/user.proto: name one of them otherwise")
+		})
+	}
+
+	t.Run("a declared message named as the service", func(t *testing.T) {
+		err := refuses(t, file("t/user.proto", everyVerb("User"), message("UserService")))
+		require.Contains(t, err, "t.User: the generated service t.UserService has the name of the message declared in t/user.proto: name one of them otherwise")
+	})
+
+	t.Run("another entity", func(t *testing.T) {
+		err := refuses(t, file("t/user.proto", everyVerb("User"), everyVerb("UserRef")))
+		require.Contains(t, err, "t.User: the generated message t.UserRef has the name of the message declared in t/user.proto")
+	})
+
+	t.Run("a value of an enum, which is named beside it", func(t *testing.T) {
+		f := file("t/user.proto", everyVerb("User"))
+		f.EnumType = []*descriptorpb.EnumDescriptorProto{{
+			Name:  proto.String("Kind"),
+			Value: []*descriptorpb.EnumValueDescriptorProto{{Name: proto.String("UserRef"), Number: proto.Int32(0)}},
+		}}
+		err := refuses(t, f)
+		require.Contains(t, err, "t.User: the generated message t.UserRef has the name of the value of enum t.Kind declared in t/user.proto")
+	})
+
+	t.Run("a declaration of another file of the package", func(t *testing.T) {
+		res := run(t, file("t/user.proto", everyVerb("User")), file("t/other.proto", message("UserRef")))
+		require.Contains(t, res.GetError(), "t.User: the generated message t.UserRef has the name of the message declared in t/other.proto")
+		require.Empty(t, res.GetFile())
+	})
+
+	owner := plain("owner", 2)
+	user := entity("User", true, []*descriptorpb.FieldDescriptorProto{key("id", 1), owner}, index("owner_ref", true, owner))
+	byOwner := entity("UserRefByOwner", true, []*descriptorpb.FieldDescriptorProto{key("id", 1)})
+
+	t.Run("two generated messages", func(t *testing.T) {
+		err := refuses(t, file("t/user.proto", user, byOwner))
+		require.Contains(t, err, `t.UserRefByOwner: the generated message t.UserRefByOwnerRef has the name of the message generated for t.User: index "owner_ref": name one of them otherwise`)
+	})
+
+	t.Run("two generated messages, of two files", func(t *testing.T) {
+		res := run(t, file("t/by_owner.proto", byOwner), file("t/user.proto", user))
+		require.Contains(t, res.GetError(), `t.User: index "owner_ref": the generated message t.UserRefByOwnerRef has the name of the message generated for t.UserRefByOwner: name one of them otherwise`)
+		require.Empty(t, res.GetFile())
+	})
+}
+
+// A name nothing else has is written as it was.
+func TestNamesNotMet(t *testing.T) {
+	user := func() *descriptorpb.FileDescriptorProto { return file("t/user.proto", everyVerb("User")) }
+	alone := run(t, user())
+	require.Empty(t, alone.GetError())
+	contract := alone.GetFile()[0].GetContent()
+
+	// written is what the plugin writes for user.proto beside the other file.
+	written := func(t *testing.T, other *descriptorpb.FileDescriptorProto) string {
+		t.Helper()
+		res := run(t, user(), other)
+		require.Empty(t, res.GetError())
+		for _, f := range res.GetFile() {
+			if f.GetName() == "t/user_svc.g.proto" {
+				return f.GetContent()
+			}
+		}
+		t.Fatal("no contract for user.proto")
+		return ""
+	}
+
+	t.Run("a message of another package", func(t *testing.T) {
+		f := file("u/user.proto", message("UserRef"))
+		f.Package = proto.String("u")
+		require.Equal(t, contract, written(t, f))
+	})
+
+	t.Run("a message nothing written is named as", func(t *testing.T) {
+		res := run(t, file("t/user.proto",
+			entity("User", false, []*descriptorpb.FieldDescriptorProto{key("id", 1)}),
+			message("UserRef"), message("UserSelect"),
+		))
+		require.Empty(t, res.GetError())
+		require.Len(t, res.GetFile(), 1)
+	})
+
+	// The contracts of the last run are among the inputs of the next where
+	// nothing leaves them out, and are not another's names.
+	for _, path := range []string{"t/user_svc.g.proto", "gen/t/user_svc.g.proto"} {
+		t.Run("the contract of an earlier run at "+path, func(t *testing.T) {
+			earlier := file(path, message("UserRef"), message("UserSelect"))
+			earlier.Service = []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("UserService")}}
+			require.Equal(t, contract, written(t, earlier))
+		})
+	}
+}
+
+// A message field of DELIMITED encoding is written as its message type,
+// whether the field says the encoding or its file does. That the contract
+// compiles is `buf build`'s to say, of proto/apptest/delimited.proto.
+func TestDelimitedField(t *testing.T) {
+	contract := func(t *testing.T, onField, onFile *descriptorpb.FeatureSet) string {
+		t.Helper()
+		at := field("at", 2, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, ormpb.FieldOptions_builder{Type: ormpb.Type_TYPE_TIME.Enum(), Unique: proto.Bool(true)}.Build())
+		at.TypeName = proto.String(".google.protobuf.Timestamp")
+		at.Options.Features = onField
+		f := withTime(file("t/lot.proto", everyVerb("Lot")))
+		f.MessageType[0].Field = append(f.MessageType[0].Field, at)
+		res := run(t, withFeatures(f, onFile))
+		require.Empty(t, res.GetError())
+		require.Len(t, res.GetFile(), 1)
+		return res.GetFile()[0].GetContent()
+	}
+	delimited := &descriptorpb.FeatureSet{MessageEncoding: descriptorpb.FeatureSet_DELIMITED.Enum()}
+
+	prefixed := contract(t, nil, nil)
+	// The reference, the AddRequest and the PatchRequest.
+	require.Equal(t, 3, strings.Count(prefixed, "google.protobuf.Timestamp at = "))
+
+	t.Run("on the field", func(t *testing.T) {
+		require.Equal(t, prefixed, contract(t, delimited, nil))
+	})
+
+	t.Run("on the file, whose contract says it too", func(t *testing.T) {
+		option := "option features.message_encoding = DELIMITED;\n"
+		src := contract(t, nil, delimited)
+		require.Contains(t, src, option)
+		require.Equal(t, prefixed, strings.Replace(src, option, "", 1))
+	})
 }

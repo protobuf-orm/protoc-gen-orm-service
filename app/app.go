@@ -42,6 +42,8 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 	}
 
 	w := newWork()
+	// Paths of the contracts that are written.
+	outputs := []string{}
 
 	// Where every entity's contract is written, before any is: an edge may
 	// point at an entity declared further down the same file -- two that
@@ -87,10 +89,12 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 				handle_err(err)
 				continue
 			}
+			n := len(pf.Defs)
 			if err := w.run(ctx, pf, entity); err != nil {
 				handle_err(err)
 				continue
 			}
+			w.claim(entity, pf.Defs[n:])
 		}
 		if pf == nil {
 			// No entities in the file.
@@ -98,12 +102,16 @@ func (a *App) Run(ctx context.Context, p *protogen.Plugin, g *graph.Graph) error
 			continue
 		}
 
+		outputs = append(outputs, t.path)
 		pf.Imports = unique(pf.Imports)
 
 		p := ast.NewPrinter(gf, pf.Package)
 		pf.PrintTo(p)
 	}
 	errs = append(errs, w.errs...)
+	if err := w.refuseNames(p.Files, outputs); err != nil {
+		handle_err(err)
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("generate services: %w", errors.Join(errs...))
 	}

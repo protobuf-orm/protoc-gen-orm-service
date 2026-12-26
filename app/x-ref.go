@@ -50,7 +50,8 @@ func refMembers(entity graph.Entity) ([]graph.Elem, error) {
 // reference already uses, since a member is named after its field or index.
 // A field or an index may meet the oneof's own name; an index may also meet
 // another member's (two fields of one name are protobuf's to refuse, and two
-// indexes of one name the graph's).
+// indexes of one name the graph's). Two indexes whose names are not one may
+// still have one message between them, which is refused as well.
 //
 // The names are read from what [fileWork.xMsgRef] writes, so a name it comes
 // to write is refused without anybody remembering to add it here.
@@ -84,11 +85,48 @@ func refFor(entity graph.Entity) ([]graph.Elem, error) {
 		}
 		errs = append(errs, fmt.Errorf("%s: %s %q is named as %s %sRef already is: name the %s otherwise", entity.FullName(), kind, m.Name(), what, entity.Name(), kind))
 	}
+
+	// Two names that differ by case or an underscore are two members, and may
+	// be one message, which is then the first index's and says the wrong
+	// fields for the second. The compiler does not say so: it refuses `by_x`
+	// beside `byX` for their JSON name, and takes `by_x` beside `ByX`. Two
+	// indexes over the same fields are served by one message rightly.
+	byName := map[string]graph.Index{}
+	for _, m := range members {
+		i, ok := m.(graph.Index)
+		if !ok {
+			continue
+		}
+
+		name := refByName(i)
+		first, ok := byName[name]
+		if !ok {
+			byName[name] = i
+			continue
+		}
+		if !sameProps(first, i) {
+			errs = append(errs, fmt.Errorf("%s: index %q and index %q are both referenced by the generated %s%s, and are not over the same fields: name one of them otherwise", entity.FullName(), first.Name(), i.Name(), entity.Name(), name))
+		}
+	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
 
 	return members, nil
+}
+
+// sameProps is whether the two indexes are over the same props, in whatever
+// order.
+func sameProps(a, b graph.Index) bool {
+	numbers := func(i graph.Index) []int {
+		vs := []int{}
+		for p := range i.Props() {
+			vs = append(vs, int(p.Number()))
+		}
+		slices.Sort(vs)
+		return vs
+	}
+	return slices.Equal(numbers(a), numbers(b))
 }
 
 // xMsgRef writes the entity's reference, or, where it cannot be written (see
@@ -132,8 +170,13 @@ func (w *fileWork) xMsgRef() ast.Message {
 	})
 }
 
+// refByName is the name of the reference by the index, less the entity's.
+func refByName(index graph.Index) string {
+	return "RefBy" + strcase.ToPascal(index.Name())
+}
+
 func (w *fileWork) xMsgRefByIndex(index graph.Index) ast.Message {
-	return w.defineMsg("RefBy"+strcase.ToPascal(index.Name()), func(m *ast.Message) {
+	return w.defineMsg(refByName(index), func(m *ast.Message) {
 		for p := range index.Props() {
 			f := ast.MessageField{
 				Name:   p.Name(),
